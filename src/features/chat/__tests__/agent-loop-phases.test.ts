@@ -684,6 +684,34 @@ describe("buildPendingApproval", () => {
     });
   });
 
+  it("prefers per-call approval details resolved from the call arguments", () => {
+    const resolveApproval = vi.fn((args: Record<string, unknown>) => ({
+      target: `write ${String(args.path)}`,
+      impact: "local-process-access" as const,
+      reversible: false,
+    }));
+    const approval = buildPendingApproval(
+      loopWithRegistry(
+        registryWith(
+          definition({
+            approval: { target: "static", impact: "local-process-access", reversible: true },
+            resolveApproval,
+          }),
+        ),
+      ),
+      [call("t1")],
+      [permissionBlocked("t1")],
+      "/workspace",
+    );
+
+    expect(resolveApproval).toHaveBeenCalledWith({ path: "t1.ts" });
+    expect(approval?.approval).toEqual({
+      target: "write t1.ts",
+      impact: "local-process-access",
+      reversible: false,
+    });
+  });
+
   it("omits the approval field when the definition has no approval details", () => {
     const approval = buildPendingApproval(
       loopWithRegistry(registryWith(definition())),

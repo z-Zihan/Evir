@@ -5,6 +5,7 @@ import { BROWSER_TOOLS } from "../../core/tools/builtin/browser-tools";
 import { CANVAS_TOOLS } from "../../core/tools/builtin/canvas-tools";
 import { KNOWLEDGE_TOOLS } from "../../core/tools/builtin/knowledge-tools";
 import { COMPUTER_TOOLS } from "../../core/tools/builtin/computer-tools";
+import { BACKGROUND_TASK_TOOLS } from "../../core/tools/builtin/background-task-tools";
 import { createToolRegistry } from "../../core/tools/tool-registry-impl";
 import { BUILTIN_TOOL_COMPONENTS } from "../components/builtin-tool-components";
 
@@ -19,6 +20,7 @@ function registerBuiltins(target: "web" | "desktop") {
       "capability:git",
       "capability:browserAutomation",
       "capability:computerUse",
+      "capability:backgroundTasks",
     ],
   });
   for (const component of BUILTIN_TOOL_COMPONENTS) componentRuntime.register(component);
@@ -39,16 +41,58 @@ describe("built-in tool components", () => {
         .map(({ id }) => id)
         .sort(),
     ).toEqual(expected);
-    // Computer use ships opt-in: its component is present but disabled until
-    // the user turns it on, so its tools are not registered by default.
+    // Computer use and background tasks ship opt-in: their components are
+    // present but disabled until the user turns them on, so their tools are
+    // not registered by default.
+    const optIn = new Set(["evir.tools.computer-use", "evir.tools.background-tasks"]);
     const states = componentRuntime.inspect();
-    expect(
-      states
-        .filter(({ id }) => id !== "evir.tools.computer-use")
-        .every(({ state }) => state === "active"),
-    ).toBe(true);
+    expect(states.filter(({ id }) => !optIn.has(id)).every(({ state }) => state === "active")).toBe(
+      true,
+    );
     expect(states.find(({ id }) => id === "evir.tools.computer-use")?.state).toBe("disabled");
+    expect(states.find(({ id }) => id === "evir.tools.background-tasks")?.state).toBe("disabled");
     expect(toolRegistry.list().some(({ id }) => id.startsWith("computer_"))).toBe(false);
+    expect(toolRegistry.list().some(({ id }) => id.startsWith("background_task_"))).toBe(false);
+  });
+
+  it("registers the background-task tools only while the opt-in component is enabled", () => {
+    const { componentRuntime, toolRegistry } = registerBuiltins("desktop");
+    const baseline = toolRegistry
+      .list()
+      .map(({ id }) => id)
+      .sort();
+
+    componentRuntime.reconcile({ "evir.tools.background-tasks": { enabled: true } });
+
+    const registered = toolRegistry
+      .list()
+      .filter(({ requiredCapability }) => requiredCapability === "backgroundTasks")
+      .map(({ id }) => id)
+      .sort();
+    expect(registered).toEqual([
+      "background_task_output",
+      "background_task_start",
+      "background_task_status",
+      "background_task_stop",
+      "background_task_wait",
+    ]);
+    expect(registered).toEqual(BACKGROUND_TASK_TOOLS.map(({ id }) => id).sort());
+    // Spawning and killing processes need the approval conversation (same
+    // tier as run_command); reading state and output is L1 (Plan-safe).
+    expect(toolRegistry.get("background_task_start")?.riskLevel).toBe("L3");
+    expect(toolRegistry.get("background_task_stop")?.riskLevel).toBe("L3");
+    for (const id of ["background_task_status", "background_task_output", "background_task_wait"]) {
+      expect(toolRegistry.get(id)?.riskLevel).toBe("L1");
+    }
+
+    componentRuntime.reconcile({ "evir.tools.background-tasks": { enabled: false } });
+
+    expect(
+      toolRegistry
+        .list()
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual(baseline);
   });
 
   it("registers the computer-use tools only when the opt-in component is enabled", () => {

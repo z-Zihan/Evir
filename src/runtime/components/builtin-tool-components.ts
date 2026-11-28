@@ -6,6 +6,7 @@ import { browserToolsForProvider } from "../../core/tools/builtin/browser-tools"
 import { CANVAS_TOOLS } from "../../core/tools/builtin/canvas-tools";
 import { KNOWLEDGE_TOOLS } from "../../core/tools/builtin/knowledge-tools";
 import { COMPUTER_TOOLS } from "../../core/tools/builtin/computer-tools";
+import { BACKGROUND_TASK_TOOLS } from "../../core/tools/builtin/background-task-tools";
 import { readAgentBrowserProvider } from "../../features/browser/browser-provider";
 
 const emptyConfigSchema = z.object({}).strict().optional();
@@ -121,6 +122,35 @@ function createComputerToolComponent(): ComponentDefinition<null> {
   return definition;
 }
 
+/**
+ * Background tasks are opt-in for the same reason: an approved start keeps a
+ * process running unattended (bounded by its timeout). The component starts
+ * disabled and is turned on from Settings → Components; `backgroundTasks` is
+ * a capability only the desktop runtime advertises.
+ */
+function createBackgroundTaskToolComponent(): ComponentDefinition<null> {
+  const definition: ComponentDefinition<null> = {
+    manifest: {
+      id: "evir.tools.background-tasks",
+      version: "1.0.0",
+      kind: "tool",
+      targets: ["desktop"],
+      provides: ["tools:backgroundTasks"],
+      requires: ["capability:backgroundTasks"],
+      defaultEnabled: false,
+      trust: "builtin",
+    },
+    parseConfig(input) {
+      emptyConfigSchema.parse(input);
+      return null;
+    },
+    activate(context) {
+      for (const tool of BACKGROUND_TASK_TOOLS) context.registerTool(tool);
+    },
+  };
+  return definition;
+}
+
 export const BUILTIN_TOOL_COMPONENTS = [
   createToolComponent("filesystem"),
   createToolComponent("terminal"),
@@ -128,6 +158,7 @@ export const BUILTIN_TOOL_COMPONENTS = [
   createBrowserToolComponent(),
   createKnowledgeToolComponent(),
   createComputerToolComponent(),
+  createBackgroundTaskToolComponent(),
 ] as const;
 
 export function capabilityDependencies(capabilities: ReadonlySet<Capability>): string[] {

@@ -19,6 +19,7 @@ const AUDIT_CHANNELS: ReadonlySet<LogChannel> = new Set([
   "tool",
   "security",
   "computer-use",
+  "background-tasks",
 ]);
 const PERFORMANCE_CHANNELS: ReadonlySet<LogChannel> = new Set(["usage", "performance"]);
 
