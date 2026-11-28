@@ -315,13 +315,14 @@ export function buildPendingApproval(
   const blocked = findBlockedCall(calls, results);
   if (!blocked) return undefined;
   const definition = loop.runtime.toolRegistry?.get(blocked.toolName);
+  const approval = definition?.resolveApproval?.(blocked.args) ?? definition?.approval;
   return {
     ...blocked,
     ...(definition
       ? {
           riskLevel: definition.riskLevel,
           source: definition.source,
-          ...(definition.approval ? { approval: definition.approval } : {}),
+          ...(approval ? { approval } : {}),
         }
       : {}),
     workspaceRoot: runRoot,

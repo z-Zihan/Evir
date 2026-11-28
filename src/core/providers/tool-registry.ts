@@ -50,6 +50,12 @@ export interface ToolDefinition {
   resolveRiskLevel?: (args: Record<string, unknown>) => RiskLevel;
   requiredCapability?: Capability;
   approval?: ToolApprovalDetails;
+  /**
+   * Per-call approval details: when present, the approval card shows these
+   * (derived from the call's arguments, e.g. the full command line) instead
+   * of the static `approval`. Display only — never consulted by any gate.
+   */
+  resolveApproval?: (args: Record<string, unknown>) => ToolApprovalDetails;
   schema: Record<string, unknown>;
   execute(
     args: Record<string, unknown>,

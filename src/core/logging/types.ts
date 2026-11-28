@@ -18,6 +18,7 @@ export type LogChannel =
   | "mcp"
   | "skill"
   | "computer-use"
+  | "background-tasks"
   | "storage"
   | "artifact"
   | "workspace"
