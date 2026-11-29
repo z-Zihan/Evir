@@ -94,10 +94,9 @@ function createKnowledgeToolComponent(): ComponentDefinition<null> {
  * also requires the `computerUse` capability, which only the desktop runtime
  * advertises.
  *
- * Known gap (honest): the app calls `createRuntime()` without a component
- * configuration and there is no settings-UI switch for components yet, so
- * today this can only be enabled in code. A component-switch settings surface
- * is the follow-up that makes this reachable for users.
+ * Users enable it via the component switches in Settings → Components
+ * (CMP-1, #48), which persist the component configuration the runtime
+ * reconciles against.
  */
 function createComputerToolComponent(): ComponentDefinition<null> {
   const definition: ComponentDefinition<null> = {
