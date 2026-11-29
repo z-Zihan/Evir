@@ -53,11 +53,17 @@ Host Capability
 
 宿主能力以 `capability:<name>` 进入依赖图。组件不能覆盖宿主能力。当前内置工具组件为：
 
-| 组件                    | 依赖                    | 贡献               |
-| ----------------------- | ----------------------- | ------------------ |
-| `evir.tools.filesystem` | `capability:filesystem` | `tools:filesystem` |
-| `evir.tools.terminal`   | `capability:terminal`   | `tools:terminal`   |
-| `evir.tools.git`        | `capability:git`        | `tools:git`        |
+| 组件                            | 依赖                           | 贡献                      |
+| ------------------------------- | ------------------------------ | ------------------------- |
+| `evir.tools.filesystem`         | `capability:filesystem`        | `tools:filesystem`        |
+| `evir.tools.terminal`           | `capability:terminal`          | `tools:terminal`          |
+| `evir.tools.git`                | `capability:git`               | `tools:git`               |
+| `evir.tools.browser-automation` | `capability:browserAutomation` | `tools:browserAutomation` |
+| `evir.tools.knowledge`          | —（Web + Desktop）             | `tools:knowledge`         |
+| `evir.tools.computer-use`       | `capability:computerUse`       | `tools:computerUse`       |
+| `evir.tools.background-tasks`   | `capability:backgroundTasks`   | `tools:backgroundTasks`   |
+
+`evir.tools.computer-use` 与 `evir.tools.background-tasks` 为 opt-in 组件（`defaultEnabled: false`），由 Settings → Components 开关启用并持久化到 `settings/componentConfiguration`；其余默认启用。
 
 当前 Harness 组装为：
 
