@@ -1,48 +1,55 @@
 # Evir for Visual Studio Code
 
-Evir is a local-first, bring-your-own-model assistant and workspace agent. It does not require an Evir account, credits, or an Evir cloud backend.
+A clean, **local-first AI agent and assistant** for VS Code that runs on **your own models**. Ask about code, or let Agent read, search, edit files and run commands inside a trusted workspace — with an explicit approval before anything is written or executed. No Evir account, no credits, no middleman: your API key is stored in VS Code `SecretStorage` and requests go straight from your machine to the provider you configure.
 
-## First run
+![Evir Agent mode with an approval prompt](docs/screenshot-agent-dark.png)
 
-1. Open the Evir view from the Activity Bar.
-2. Choose a protocol, Base URL, model ID, and API key.
-3. Test the connection and save.
-4. Use **Ask** for conversation without autonomous workspace access.
-5. Use **Agent** in a trusted local workspace with a tool-capable model.
+## Features
 
-API keys are stored with VS Code `SecretStorage`. Provider metadata and conversation history remain in VS Code local extension storage.
+- **Ask** — streaming conversation about your code with cancellation and local history.
+- **Agent** — in a trusted local workspace, a tool-capable model can list and read files, search the workspace, inspect Git, write files and run commands. Every write and every command needs a per-call approval; the safe choice (`Deny`) is focused first.
+- **Bring your own model** — OpenAI Chat Completions, OpenAI-compatible Chat (DeepSeek, Qwen, Moonshot, Zhipu GLM, OpenRouter, LM Studio, …), OpenAI Responses, Anthropic Messages, Gemini GenerateContent and Ollama. Pick a protocol, base URL, model ID and API key, test the connection, save.
+- **Undo the last write** — the last file write keeps a local snapshot; **Evir: Show Last Change** opens a diff and **Evir: Revert Last Change** rolls it back.
+- **Stop means stop** — stopping a task aborts the model request, the pending approval and any child process.
+- **Local-first** — provider metadata and conversation history live in VS Code's local extension storage; the API key never leaves `SecretStorage`.
+
+## Install
+
+From the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=zZihan.evir), or download the VSIX attached to a [GitHub release](https://github.com/z-Zihan/Evir/releases) and run `code --install-extension evir-<version>.vsix`. Requires VS Code 1.96 or newer and a local (not remote) workspace for Agent mode.
+
+## Quick start
+
+1. Click the **Evir** icon in the Activity Bar (or run **Evir: Open Assistant**).
+2. Choose a protocol, Base URL, model ID and API key. Tick **This model supports tool calling** if you plan to use Agent.
+3. **Test connection**, then **Save**.
+4. Use **Ask** for conversation without workspace access. Switch to **Agent** in a trusted workspace to let the model work on files.
+
+![Provider configuration](docs/screenshot-configure-dark.png)
 
 ## Agent safety
 
-- Agent is unavailable without Workspace Trust.
-- File access is limited to opened local workspace folders, including symbolic-link boundary checks.
+- Agent is unavailable without Workspace Trust and limited to opened local workspace folders, including symbolic-link boundary checks.
 - File writes and command execution require explicit per-call approval.
-- Commands use a program plus argument array; shell interpolation is disabled.
-- The last file write has a local snapshot. Use **Evir: Show Last Change** or **Evir: Revert Last Change** from the Command Palette.
-- Stopping a task aborts the model request, pending approval, and active child process.
+- Commands run as a program plus an argument array; shell interpolation is disabled.
+- The last file write has a local snapshot with a diff view and rollback.
+- Workspace content read by Agent may be sent to the provider you configured. Evir never switches providers silently.
 
-Workspace content read by Agent may be sent to the model Provider configured by the user. Evir does not silently switch Providers.
+![A conversation with tool activity](docs/screenshot-chat-dark.png)
 
-## Current scope
+## Current scope and limitations
 
-The first extension release supports OpenAI Chat Completions, OpenAI-compatible Chat, OpenAI Responses, Anthropic Messages, Gemini GenerateContent, and Ollama configurations. It includes streaming Ask, workspace Agent tools, approvals, Git status/diff, command execution, cancellation, and last-write rollback.
+VS Code Web, remote workspaces, Desktop conversation synchronization, MCP, Skills, browser automation and inline completion are not supported by the extension yet. The Tool Calling checkbox is a user declaration, not a capability probe.
 
-VS Code Web, remote workspaces, Desktop conversation synchronization, MCP, Skills, browser automation, and inline completion are not currently supported by the extension.
-
-The Tool Calling checkbox is currently a user declaration, not a capability probe. Agent step/tool/verification activity and complete localization of role/accessibility labels are still release gaps; see the product/UI review below. Building a VSIX does not mean the extension is Marketplace-ready.
-
-## Build a VSIX
+## Build from source
 
 From the Evir repository root:
 
 ```bash
 pnpm install
-pnpm package:vscode
+pnpm package:vscode        # → extensions/vscode/artifacts/evir.vsix
 ```
 
-The package is written to `extensions/vscode/artifacts/evir.vsix`.
-
-## Verify
+Quality gate and visual QA:
 
 ```bash
 pnpm --dir extensions/vscode check
@@ -51,11 +58,10 @@ node extensions/vscode/scripts/visual-qa.mjs
 EVIR_QA_THEME=light node extensions/vscode/scripts/visual-qa.mjs
 ```
 
-Visual QA runs in an isolated VS Code profile and must use temporary credentials only. Public release additionally requires High Contrast, screen-reader, Marketplace/Open VSX installation, upgrade, uninstall, privacy, publisher, and license review.
-
-## Product and architecture
-
 - [VS Code extension and editor roadmap](../../docs/19-vscode-extension-and-editor-roadmap.md)
 - [Product requirements](../../docs/01-product-requirements.md)
 - [Technical architecture](../../docs/02-technical-architecture.md)
-- [VS Code and CLI product/UI review](../../docs/reviews/vscode-cli-product-ui-review.md)
+
+## License
+
+[MIT](../../LICENSE)

@@ -9,3 +9,5 @@ vitest.config.ts
 **/*.map
 **/*.test.*
 dist/test/**
+docs/**
+.vscode-test/**
