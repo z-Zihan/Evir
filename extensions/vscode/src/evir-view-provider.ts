@@ -33,7 +33,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       vscode.workspace.onDidGrantWorkspaceTrust(() => void this.sendState()),
       vscode.workspace.onDidChangeWorkspaceFolders(() => void this.sendState()),
       vscode.workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration("evir.language")) void this.relocalize();
+        if (event.affectsConfiguration("evir.language")) this.relocalize();
       }),
     );
   }
@@ -45,7 +45,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /** Re-renders every attached webview with the new catalog; each webview re-requests its state on load. */
-  private async relocalize(): Promise<void> {
+  private relocalize(): void {
     for (const webview of [this.view?.webview, this.panel?.webview]) {
       if (webview) webview.html = webviewHtml(webview, strings());
     }
