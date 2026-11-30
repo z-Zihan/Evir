@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Marketplace icon: transparent rounded corners instead of white corners.
+
 ## 0.1.0
 
 - Added BYOM Provider configuration backed by VS Code SecretStorage.
