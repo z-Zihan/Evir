@@ -111,7 +111,7 @@ export interface EvirRuntime {
 
 工具必须根据 Capability 注册。Web 模型请求中不得出现不可用工具。
 
-Desktop runtime 声明上述全部能力；Web 只声明 `chat`、`attachments`（`src/runtime/create-runtime.ts`）。`computerUse` 与 `backgroundTasks` 的工具由 opt-in 组件 `evir.tools.computer-use`、`evir.tools.background-tasks` 提供，默认关闭，经 Settings → Components 开启后才进入 Tool Registry。风险分级：`computer_screenshot`/`computer_frontmost_app` 与 `background_task_status`/`background_task_output`/`background_task_wait` 为 L1；`computer_click`/`computer_type`/`computer_key` 与 `background_task_start`/`background_task_stop` 为 L3，必走审批。
+Desktop runtime 声明上述全部能力；Web 只声明 `chat`、`attachments`（`src/runtime/create-runtime.ts`）。`computerUse` 与 `backgroundTasks` 的工具由 opt-in 组件 `evir.tools.computer-use`、`evir.tools.background-tasks` 提供，默认关闭，经 Settings → Components 开启后才进入 Tool Registry。风险分级：`computer_screenshot`/`computer_frontmost_app` 与 `background_task_status`/`background_task_output`/`background_task_wait` 为 L1；`computer_click`/`computer_type`/`computer_key`/`computer_scroll`/`computer_double_click`/`computer_right_click`/`computer_drag` 与 `background_task_start`/`background_task_stop` 为 L3，必走审批。
 
 ### 4.1 VS Code 与 CLI Capability Gate
 

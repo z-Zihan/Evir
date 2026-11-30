@@ -113,6 +113,14 @@ describe("built-in tool components", () => {
     // screen is L1, in line with the browser screenshot tool.
     expect(toolRegistry.get("computer_click")?.riskLevel).toBe("L3");
     expect(toolRegistry.get("computer_screenshot")?.riskLevel).toBe("L1");
+    for (const id of [
+      "computer_scroll",
+      "computer_double_click",
+      "computer_right_click",
+      "computer_drag",
+    ]) {
+      expect(toolRegistry.get(id)?.riskLevel).toBe("L3");
+    }
   });
 
   it("can disable one capability group without rebuilding unrelated tools", () => {
