@@ -2,7 +2,7 @@
   "name": "evir",
   "displayName": "Evir — local-first AI agent (bring your own model)",
   "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "zZihan",
   "license": "MIT",
   "repository": {
@@ -38,6 +38,8 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
+    "onCommand:evir.openInEditor",
+    "onCommand:evir.moveView",
     "onView:evir.chatView",
     "onCommand:evir.open",
     "onCommand:evir.configureProvider",
@@ -71,6 +73,15 @@
         "title": "Evir: Open Assistant"
       },
       {
+        "command": "evir.openInEditor",
+        "title": "Evir: Open in Editor Tab",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "evir.moveView",
+        "title": "Evir: Move View…"
+      },
+      {
         "command": "evir.configureProvider",
         "title": "Evir: Configure Provider"
       },
@@ -96,6 +107,11 @@
     "menus": {
       "view/title": [
         {
+          "command": "evir.openInEditor",
+          "when": "view == evir.chatView",
+          "group": "navigation@0"
+        },
+        {
           "command": "evir.newConversation",
           "when": "view == evir.chatView",
           "group": "navigation@1"
@@ -118,6 +134,21 @@
           ],
           "default": "ask",
           "description": "Default mode for new conversations. Agent requires a trusted local workspace and a tool-capable model."
+        },
+        "evir.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "zh"
+          ],
+          "enumDescriptions": [
+            "Follow the VS Code display language (Chinese for zh*, English otherwise)",
+            "English",
+            "中文"
+          ],
+          "default": "auto",
+          "markdownDescription": "Interface language of the Evir view and its messages. `auto` follows the VS Code display language."
         }
       }
     }

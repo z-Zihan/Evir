@@ -48,6 +48,8 @@ const en = {
   toolFailed: "failed",
   toolDone: "done",
   verificationDone: "verification",
+  close: "Close",
+  missingModel: "Enter a model ID before testing or saving.",
 };
 
 const zh: typeof en = {
@@ -100,6 +102,8 @@ const zh: typeof en = {
   toolFailed: "失败",
   toolDone: "完成",
   verificationDone: "验证",
+  close: "关闭",
+  missingModel: "测试或保存前请先填写模型 ID。",
 };
 
 export type Strings = typeof en;
@@ -107,11 +111,30 @@ export type Language = "en" | "zh";
 
 const catalogs: Record<Language, Strings> = { en, zh };
 
+/** Resolves the language for the current session (set by the extension from `evir.language`). */
+export type LanguageResolver = () => Language | undefined;
+let resolver: LanguageResolver | undefined;
+
+export function setLanguageResolver(next: LanguageResolver | undefined): void {
+  resolver = next;
+}
+
 /**
- * English is the default catalog. The editor display language
- * (`vscode.env.language`) is intentionally not used as a signal; Chinese is
- * only selected when a caller passes an explicit `language`.
+ * `evir.language`: "auto" follows the VS Code display language (zh* → Chinese,
+ * everything else English); "en" / "zh" force a catalog. An explicit argument
+ * always wins (used by tests).
  */
+export function resolveLanguage(
+  setting: string | undefined,
+  displayLanguage: string | undefined,
+): Language {
+  if (setting === "zh" || setting === "en") {
+    return setting;
+  }
+  return displayLanguage?.toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+/** English is the fallback catalog. */
 export function strings(language?: Language): Strings {
-  return catalogs[language ?? "en"];
+  return catalogs[language ?? resolver?.() ?? "en"];
 }

@@ -9,6 +9,8 @@ export function activate(context: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
     }),
     vscode.commands.registerCommand("evir.open", () => provider.reveal()),
+    vscode.commands.registerCommand("evir.openInEditor", () => provider.openInEditor()),
+    vscode.commands.registerCommand("evir.moveView", () => provider.moveView()),
     vscode.commands.registerCommand("evir.configureProvider", () => provider.openConfiguration()),
     vscode.commands.registerCommand("evir.newConversation", () => provider.newConversation()),
     vscode.commands.registerCommand("evir.stop", () => provider.stop()),
