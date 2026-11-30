@@ -1,11 +1,10 @@
 {
   "name": "evir",
-  "displayName": "Evir",
-  "description": "Local-first BYOM assistant and workspace agent for Visual Studio Code.",
+  "displayName": "Evir — local-first AI agent (bring your own model)",
+  "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
   "version": "0.1.0",
-  "private": true,
-  "publisher": "evir",
-  "license": "UNLICENSED",
+  "publisher": "zZihan",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/z-Zihan/Evir.git",
@@ -18,15 +17,21 @@
   },
   "categories": [
     "AI",
-    "Programming Languages",
     "Other"
   ],
   "keywords": [
     "ai",
     "agent",
+    "assistant",
     "byom",
+    "bring your own model",
     "local-first",
-    "assistant"
+    "openai",
+    "anthropic",
+    "gemini",
+    "ollama",
+    "coding agent",
+    "chat"
   ],
   "extensionKind": [
     "workspace"
@@ -136,5 +141,10 @@
     "esbuild": "^0.25.0",
     "typescript": "^5.8.0",
     "vitest": "^3.0.0"
+  },
+  "icon": "media/evir.png",
+  "galleryBanner": {
+    "color": "#0b1120",
+    "theme": "dark"
   }
 }

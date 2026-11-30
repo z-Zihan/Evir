@@ -26,8 +26,23 @@ await writeFile(
   path.join(userDataPath, "User", "settings.json"),
   JSON.stringify({
     "workbench.colorTheme": theme === "light" ? "Default Light Modern" : "Default Dark Modern",
+    "git.openRepositoryInParentFolders": "never",
+    "workbench.startupEditor": "none",
   }),
 );
+
+const sampleFile = path.join(workspacePath, "src", "example.ts");
+await mkdir(path.dirname(sampleFile), { recursive: true });
+const sampleLines = [
+  "export const ready = true;",
+  "",
+  "// Commands are declared in package.json > contributes.commands.",
+  "export function describe(commands: string[]): string[] {",
+  '  return commands.map((id) => "- " + id + ": " + id.split(".").at(-1));',
+  "}",
+  "",
+];
+await writeFile(sampleFile, sampleLines.join("\n"));
 
 let app;
 try {
@@ -35,6 +50,7 @@ try {
     executablePath,
     args: [
       workspacePath,
+      sampleFile,
       `--extensionDevelopmentPath=${extensionPath}`,
       `--user-data-dir=${userDataPath}`,
       `--extensions-dir=${path.join(profilePath, "extensions")}`,
@@ -55,6 +71,13 @@ try {
   process.stdout.write(
     `VS Code windows: ${JSON.stringify(await Promise.all(windows.map((window) => window.title())))}\n`,
   );
+  // Hide the built-in Chat side bar so only Evir is visible.
+  await page.keyboard.press("F1");
+  await page.keyboard.type("View: Toggle Secondary Side Bar Visibility");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(600);
+
   const evirActivity = page.locator('[aria-label="Evir"]').first();
   await evirActivity.waitFor({ state: "visible", timeout: 10_000 });
   await evirActivity.click();
@@ -115,6 +138,53 @@ try {
   }
   await iframe.screenshot({ path: screenshotPath("evir-approval") });
   await contentFrame.getByRole("button", { name: /Deny|拒绝/ }).click();
+
+  // Synthetic conversation (no network) for Marketplace screenshots.
+  await contentFrame.locator("html").evaluate(() => {
+    const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
+    send({
+      type: "state",
+      mode: "agent",
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          content: "Find where this extension registers its commands and summarize each one in a line. Then add the list to the README.",
+        },
+      ],
+    });
+    send({ type: "stream-start", messageId: "a1" });
+    send({ type: "activity", event: "tool-completed", seq: 1, tool: "search_files", risk: "read" });
+    send({ type: "activity", event: "tool-completed", seq: 2, tool: "read_file", risk: "read" });
+    send({
+      type: "stream-delta",
+      messageId: "a1",
+      content:
+        "Commands are declared in `package.json` under `contributes.commands` and activated from `src/extension.ts`.\n\n" +
+        "- `evir.open` — opens the Evir view\n" +
+        "- `evir.configureProvider` — protocol, base URL, model and API key\n" +
+        "- `evir.newConversation` — starts a fresh conversation\n" +
+        "- `evir.stop` — aborts the running request and any child process\n" +
+        "- `evir.showLastDiff` / `evir.revertLastChange` — inspect or roll back the last file write\n\n" +
+        "I'll add this list to the README now — you'll get an approval prompt before anything is written.",
+    });
+    send({ type: "stream-end" });
+    send({
+      type: "approval",
+      requestId: "00000000-0000-4000-8000-000000000001",
+      title: "write_file",
+      detail: "Append to README.md (312 characters)\n\n## Commands\n- `evir.open` — opens the Evir view\n- `evir.configureProvider` — protocol, base URL, model and API key",
+      risk: "write",
+    });
+  });
+  await contentFrame.locator(".approval").waitFor({ state: "visible" });
+  await iframe.screenshot({ path: screenshotPath("evir-chat") });
+  await page.screenshot({ path: screenshotPath("vscode-evir-chat-debug") });
+  await contentFrame.getByRole("button", { name: /Deny|拒绝/ }).click();
+  // Back to a clean state for the layout/focus checks below.
+  await contentFrame.locator("html").evaluate(() => {
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "state", messages: [] } }));
+  });
 
   await contentFrame.locator("#prompt").focus();
   await contentFrame.locator("#prompt").press("Tab");
