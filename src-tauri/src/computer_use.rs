@@ -16,6 +16,12 @@
 //! Typed text is passed to `osascript` as a positional argument, never
 //! interpolated into the AppleScript source, so keystroke content cannot
 //! inject script code.
+//!
+//! v2 adds scroll / double click / right click / drag. Their validation and
+//! argv construction live in `computer_pointer` (pure, unit-tested); the
+//! commands below only wire them to `osascript`.
+
+use crate::computer_pointer::{perform, Point, PointerAction};
 
 #[cfg(target_os = "macos")]
 use tauri::Manager;
@@ -237,6 +243,50 @@ pub async fn computer_frontmost_app() -> Result<serde_json::Value, String> {
         ])?;
         tool_result(json!({ "app": name }))
     }
+}
+
+/// Runner for the v2 pointer actions. `perform` never calls it off macOS.
+fn run_pointer_script(args: &[String]) -> Result<String, String> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = args;
+        unsupported().map(|_| String::new())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_osascript(&args)
+    }
+}
+
+#[tauri::command]
+pub async fn computer_scroll(direction: String, amount: u32) -> Result<serde_json::Value, String> {
+    perform(
+        &PointerAction::scroll(&direction, amount)?,
+        run_pointer_script,
+    )
+}
+
+#[tauri::command]
+pub async fn computer_double_click(x: i64, y: i64) -> Result<serde_json::Value, String> {
+    perform(&PointerAction::double_click(x, y)?, run_pointer_script)
+}
+
+#[tauri::command]
+pub async fn computer_right_click(x: i64, y: i64) -> Result<serde_json::Value, String> {
+    perform(&PointerAction::right_click(x, y)?, run_pointer_script)
+}
+
+/// snake_case keys so the tool layer can pass `duration_ms` straight through.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn computer_drag(
+    from: Point,
+    to: Point,
+    steps: Option<u32>,
+    duration_ms: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let action = PointerAction::drag((from.x, from.y), (to.x, to.y), steps, duration_ms)?;
+    perform(&action, run_pointer_script)
 }
 
 #[cfg(all(test, target_os = "macos"))]

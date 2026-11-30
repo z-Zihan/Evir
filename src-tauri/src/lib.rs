@@ -11,6 +11,9 @@ mod cdp;
 mod command_env;
 pub mod knowledge_fts;
 mod commands;
+mod computer_pointer;
+#[cfg(test)]
+mod computer_pointer_tests;
 mod computer_use;
 mod dev_server;
 mod diagnostics;
@@ -171,6 +174,10 @@ pub fn run() {
             computer_use::computer_type,
             computer_use::computer_key,
             computer_use::computer_frontmost_app,
+            computer_use::computer_scroll,
+            computer_use::computer_double_click,
+            computer_use::computer_right_click,
+            computer_use::computer_drag,
             browser_workbench::browser_workbench_open,
             browser_workbench::browser_tab_new,
             browser_workbench::browser_tab_activate,

@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { ToolDefinition, ToolResult } from "../../providers/tool-registry";
+import type {
+  ToolApprovalDetails,
+  ToolDefinition,
+  ToolResult,
+} from "../../providers/tool-registry";
 import type { EvirRuntime } from "../../../runtime/types";
 import { TOOL_NOT_AVAILABLE } from "../tool-executor";
 import { redactLogValue } from "../../logging/redaction";
@@ -12,9 +16,11 @@ import { logger } from "../../logging/logger";
  * Permission tiers (validated by ToolExecutor against the run profile):
  * - L1 read-only: screenshot (saved to app data, returns path + dimensions)
  *   and frontmost-app lookup.
- * - L3 desktop control: click / type / key. Synthetic input drives the real
- *   pointer and keyboard outside any sandbox, so it always needs the approval
- *   conversation — unlike browser_click, which stays inside the agent browser.
+ * - L3 desktop control: click / type / key, and (v2) scroll / double_click /
+ *   right_click / drag. Synthetic input drives the real pointer and keyboard
+ *   outside any sandbox, so it always needs the approval conversation —
+ *   unlike browser_click, which stays inside the agent browser. The v2 tools
+ *   show the exact action and coordinates on the approval card.
  *
  * Screen content is untrusted external input: it never grants permissions and
  * is never echoed back beyond the saved path.
@@ -23,6 +29,13 @@ import { logger } from "../../logging/logger";
 const MAX_TOOL_OUTPUT_CHARS = 4_000;
 
 const SCREEN_BOUNDS = { min: 0, max: 20_000 } as const;
+
+/** Mirrors the Rust bounds in `src-tauri/src/computer_pointer.rs`. */
+const SCROLL_AMOUNT_MAX = 50;
+const DRAG_STEPS_DEFAULT = 20;
+const DRAG_STEPS_MAX = 100;
+const DRAG_DURATION_DEFAULT_MS = 300;
+const DRAG_DURATION_MAX_MS = 5_000;
 
 function unavailable(): ToolResult {
   return {
@@ -80,6 +93,20 @@ const clickArgs = z
     y: z.number().int().min(SCREEN_BOUNDS.min).max(SCREEN_BOUNDS.max),
   })
   .strict();
+const scrollArgs = z
+  .object({
+    direction: z.enum(["up", "down"]),
+    amount: z.number().int().min(1).max(SCROLL_AMOUNT_MAX),
+  })
+  .strict();
+const dragArgs = z
+  .object({
+    from: clickArgs,
+    to: clickArgs,
+    steps: z.number().int().min(1).max(DRAG_STEPS_MAX).optional(),
+    duration_ms: z.number().int().min(0).max(DRAG_DURATION_MAX_MS).optional(),
+  })
+  .strict();
 const typeArgs = z.object({ text: z.string().min(1).max(2_000) }).strict();
 const keyArgs = z
   .object({
@@ -117,6 +144,53 @@ async function executeWith(
   const parsed = parseArgs(schema, args);
   if (isToolResult(parsed)) return parsed;
   return runComputerCommand(command, parsed as Record<string, unknown>, runtime, signal);
+}
+
+const POINT_SCHEMA = {
+  type: "object",
+  properties: {
+    x: { type: "integer", minimum: SCREEN_BOUNDS.min, maximum: SCREEN_BOUNDS.max },
+    y: { type: "integer", minimum: SCREEN_BOUNDS.min, maximum: SCREEN_BOUNDS.max },
+  },
+  required: ["x", "y"],
+  additionalProperties: false,
+} as const;
+
+function pointText(value: unknown): string {
+  const parsed = clickArgs.safeParse(value);
+  return parsed.success ? `(${parsed.data.x}, ${parsed.data.y})` : "(invalid coordinates)";
+}
+
+/** Approval card for pointer actions: what will happen, and exactly where. */
+function pointerApproval(label: string): (args: Record<string, unknown>) => ToolApprovalDetails {
+  return (args) => ({
+    target: `${label} at ${pointText(args)} on the real desktop`,
+    impact: "local-process-access",
+    reversible: false,
+  });
+}
+
+function scrollApproval(args: Record<string, unknown>): ToolApprovalDetails {
+  const parsed = scrollArgs.safeParse(args);
+  return {
+    target: parsed.success
+      ? `scroll ${parsed.data.direction} ${parsed.data.amount} line(s) at the current pointer position`
+      : "scroll (invalid arguments)",
+    impact: "local-process-access",
+    reversible: true,
+  };
+}
+
+function dragApproval(args: Record<string, unknown>): ToolApprovalDetails {
+  const parsed = dragArgs.safeParse(args);
+  const timing = parsed.success
+    ? ` over ${parsed.data.duration_ms ?? DRAG_DURATION_DEFAULT_MS}ms in ${parsed.data.steps ?? DRAG_STEPS_DEFAULT} steps`
+    : "";
+  return {
+    target: `drag from ${pointText(args.from)} to ${pointText(args.to)}${timing} on the real desktop`,
+    impact: "local-process-access",
+    reversible: false,
+  };
 }
 
 export const COMPUTER_TOOLS: readonly ToolDefinition[] = [
@@ -203,5 +277,95 @@ export const COMPUTER_TOOLS: readonly ToolDefinition[] = [
       additionalProperties: false,
     },
     execute: (args, runtime, signal) => executeWith(keyArgs, args, "computer_key", runtime, signal),
+  },
+  {
+    id: "computer_scroll",
+    name: "computer_scroll",
+    description:
+      "Scroll the mouse wheel up or down by `amount` lines at the current pointer position (it does not move the pointer). Take a screenshot afterwards to see the result.",
+    source: "evir-local",
+    riskLevel: "L3",
+    requiredCapability: "computerUse",
+    approval: {
+      target: "scroll the real desktop",
+      impact: "local-process-access",
+      reversible: true,
+    },
+    resolveApproval: scrollApproval,
+    schema: {
+      type: "object",
+      properties: {
+        direction: { type: "string", enum: ["up", "down"] },
+        amount: { type: "integer", minimum: 1, maximum: SCROLL_AMOUNT_MAX },
+      },
+      required: ["direction", "amount"],
+      additionalProperties: false,
+    },
+    execute: (args, runtime, signal) =>
+      executeWith(scrollArgs, args, "computer_scroll", runtime, signal),
+  },
+  {
+    id: "computer_double_click",
+    name: "computer_double_click",
+    description:
+      "Double-click (left button) at absolute screen coordinates — same coordinate space as computer_click. Opens files and selects words, so confirm the target with a screenshot first.",
+    source: "evir-local",
+    riskLevel: "L3",
+    requiredCapability: "computerUse",
+    approval: {
+      target: "double-click on the real desktop",
+      impact: "local-process-access",
+      reversible: false,
+    },
+    resolveApproval: pointerApproval("double-click"),
+    schema: POINT_SCHEMA,
+    execute: (args, runtime, signal) =>
+      executeWith(clickArgs, args, "computer_double_click", runtime, signal),
+  },
+  {
+    id: "computer_right_click",
+    name: "computer_right_click",
+    description:
+      "Right-click at absolute screen coordinates (same coordinate space as computer_click), usually to open a context menu. Take a screenshot afterwards before choosing a menu item.",
+    source: "evir-local",
+    riskLevel: "L3",
+    requiredCapability: "computerUse",
+    approval: {
+      target: "right-click on the real desktop",
+      impact: "local-process-access",
+      reversible: false,
+    },
+    resolveApproval: pointerApproval("right-click"),
+    schema: POINT_SCHEMA,
+    execute: (args, runtime, signal) =>
+      executeWith(clickArgs, args, "computer_right_click", runtime, signal),
+  },
+  {
+    id: "computer_drag",
+    name: "computer_drag",
+    description:
+      "Press the left button at `from`, move smoothly to `to` in `steps` moves over `duration_ms`, then release (defaults: 20 steps, 300ms). Moves files, windows and selections for real — confirm both points with a screenshot first.",
+    source: "evir-local",
+    riskLevel: "L3",
+    requiredCapability: "computerUse",
+    approval: {
+      target: "drag on the real desktop",
+      impact: "local-process-access",
+      reversible: false,
+    },
+    resolveApproval: dragApproval,
+    schema: {
+      type: "object",
+      properties: {
+        from: POINT_SCHEMA,
+        to: POINT_SCHEMA,
+        steps: { type: "integer", minimum: 1, maximum: DRAG_STEPS_MAX },
+        duration_ms: { type: "integer", minimum: 0, maximum: DRAG_DURATION_MAX_MS },
+      },
+      required: ["from", "to"],
+      additionalProperties: false,
+    },
+    execute: (args, runtime, signal) =>
+      executeWith(dragArgs, args, "computer_drag", runtime, signal),
   },
 ];
