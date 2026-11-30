@@ -149,7 +149,8 @@ try {
         {
           id: "u1",
           role: "user",
-          content: "Find where this extension registers its commands and summarize each one in a line. Then add the list to the README.",
+          content:
+            "Find where this extension registers its commands and summarize each one in a line. Then add the list to the README.",
         },
       ],
     });
@@ -173,7 +174,8 @@ try {
       type: "approval",
       requestId: "00000000-0000-4000-8000-000000000001",
       title: "write_file",
-      detail: "Append to README.md (312 characters)\n\n## Commands\n- `evir.open` — opens the Evir view\n- `evir.configureProvider` — protocol, base URL, model and API key",
+      detail:
+        "Append to README.md (312 characters)\n\n## Commands\n- `evir.open` — opens the Evir view\n- `evir.configureProvider` — protocol, base URL, model and API key",
       risk: "write",
     });
   });
