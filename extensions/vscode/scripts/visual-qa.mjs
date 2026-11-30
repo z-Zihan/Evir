@@ -15,7 +15,9 @@ const workspacePath = fileURLToPath(new URL("../artifacts/visual-workspace/", im
 const outputPath = fileURLToPath(new URL("../artifacts/qa/", import.meta.url));
 const profilePath = await mkdtemp(path.join(os.tmpdir(), "evir-vscode-qa-"));
 const theme = process.env.EVIR_QA_THEME === "light" ? "light" : "dark";
-const suffix = theme === "light" ? "-light" : "";
+const suffix =
+  (theme === "light" ? "-light" : "") +
+  (process.env.EVIR_QA_LANG ? "-" + process.env.EVIR_QA_LANG : "");
 const screenshotPath = (name) => path.join(outputPath, `${name}${suffix}.png`);
 const userDataPath = path.join(profilePath, "user-data");
 
@@ -28,6 +30,7 @@ await writeFile(
     "workbench.colorTheme": theme === "light" ? "Default Light Modern" : "Default Dark Modern",
     "git.openRepositoryInParentFolders": "never",
     "workbench.startupEditor": "none",
+    ...(process.env.EVIR_QA_LANG ? { "evir.language": process.env.EVIR_QA_LANG } : {}),
   }),
 );
 
@@ -110,7 +113,27 @@ try {
   await contentFrame.locator("#tool-calling").check();
   await contentFrame.getByRole("button", { name: /Save|保存/ }).click();
   await contentFrame.locator("#provider-dialog").waitFor({ state: "hidden" });
+  await contentFrame.locator("#open-config").waitFor({ state: "visible" });
   await iframe.screenshot({ path: screenshotPath("evir-empty") });
+
+  // The dialog is dismissable: settings opens it, ✕ closes it, a state refresh must not bring it back.
+  await contentFrame.locator("#settings").click();
+  await contentFrame.locator("#provider-dialog").waitFor({ state: "visible" });
+  await iframe.screenshot({ path: screenshotPath("evir-config") });
+  await contentFrame.locator("#close-config").click();
+  await contentFrame.locator("#provider-dialog").waitFor({ state: "hidden" });
+  await contentFrame.locator("html").evaluate(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "state", configured: true, hasApiKey: true } }),
+    );
+  });
+  if (await contentFrame.locator("#provider-dialog").evaluate((node) => node.open)) {
+    throw new Error("Provider dialog re-opened by itself after being dismissed");
+  }
+  await contentFrame.locator("#open-config").click();
+  await contentFrame.locator("#provider-dialog").waitFor({ state: "visible" });
+  await contentFrame.locator("#cancel-config").click();
+  await contentFrame.locator("#provider-dialog").waitFor({ state: "hidden" });
 
   await contentFrame.locator("#agent-mode").click();
   await contentFrame.locator("#mode-warning").waitFor({ state: "visible" });

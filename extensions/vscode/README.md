@@ -26,6 +26,16 @@ From the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?
 
 ![Provider configuration](docs/screenshot-configure-dark.png)
 
+## Language
+
+The interface follows your VS Code display language by default (Chinese for `zh*`, English otherwise). Force one with the **Evir: Language** setting (`evir.language`: `auto`, `en`, `zh`).
+
+![Provider configuration in Chinese](docs/screenshot-configure-zh.png)
+
+## Where the view opens
+
+Evir lives in the Activity Bar by default. Drag its header anywhere, right-click it → **Move To**, or run **Evir: Move View…** to put it in the Secondary Side Bar or the bottom Panel. **Evir: Open in Editor Tab** shows the same conversation in an editor tab instead — state, history and approvals are shared, so you can keep a conversation open next to your code.
+
 ## Agent safety
 
 - Agent is unavailable without Workspace Trust and limited to opened local workspace folders, including symbolic-link boundary checks.

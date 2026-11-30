@@ -83,7 +83,8 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .approval-actions { display: flex; gap: 6px; }
     dialog { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--vscode-widget-border); padding: 0; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); }
     dialog::backdrop { background: rgba(0, 0, 0, .35); }
-    .dialog-head { padding: 12px 14px; border-bottom: 1px solid var(--vscode-widget-border); font-weight: 600; }
+    .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--vscode-widget-border); font-weight: 600; }
+    .dialog-head .icon-button { flex: none; font-weight: 400; }
     form { display: grid; gap: 10px; padding: 14px; }
     label { display: grid; gap: 4px; }
     label span { color: var(--vscode-descriptionForeground); font-size: 12px; }
@@ -112,6 +113,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
           <button type="button" class="example">${html(text.exampleExplain)}</button>
           <button type="button" class="example">${html(text.exampleTests)}</button>
         </div>
+        <button id="open-config" type="button" class="secondary" style="margin-top: 14px; justify-self: start;">${html(text.configure)}</button>
       </section>
       <section id="messages" class="messages" aria-live="polite"></section>
     </main>
@@ -130,7 +132,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     </footer>
   </div>
   <dialog id="provider-dialog" aria-labelledby="provider-title">
-    <div id="provider-title" class="dialog-head">${html(text.configure)}</div>
+    <div class="dialog-head"><span id="provider-title">${html(text.configure)}</span><button id="close-config" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
     <form id="provider-form">
       <label><span>${html(text.protocol)}</span>
         <select id="protocol">
@@ -161,6 +163,10 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     const byId = (id) => document.getElementById(id);
     const prompt = byId("prompt");
     const dialog = byId("provider-dialog");
+    // The first-run dialog opens once; once dismissed it only comes back through the
+    // settings button, the empty-state button or the "Evir: Configure Provider" command.
+    let configDismissed = false;
+    dialog.addEventListener("close", () => { configDismissed = true; });
 
     function post(message) { vscode.postMessage(message); }
     function setStatus(message, level = "info") {
@@ -195,16 +201,21 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       if (state.config) {
         byId("protocol").value = state.config.protocolId; byId("base-url").value = state.config.baseUrl; byId("model").value = state.config.modelId; byId("tool-calling").checked = state.config.toolCalling;
       }
-      if (!state.configured && !dialog.open) dialog.showModal();
+      if (!state.configured && !dialog.open && !configDismissed) dialog.showModal();
     }
-    function openConfig() { if (!dialog.open) { dialog.showModal(); setTimeout(() => byId("protocol").focus(), 0); } }
+    function openConfig() { configDismissed = false; if (!dialog.open) { dialog.showModal(); setTimeout(() => byId("protocol").focus(), 0); } }
     function currentConfig() { return { protocolId: byId("protocol").value, baseUrl: byId("base-url").value, modelId: byId("model").value, toolCalling: byId("tool-calling").checked }; }
     function sendPrompt() { const text = prompt.value.trim(); if (!text || state.running) return; post({ type: "send", text, mode: state.mode }); prompt.value = ""; }
 
     byId("settings").addEventListener("click", openConfig);
-    byId("cancel-config").addEventListener("click", () => { if (state.configured) dialog.close(); });
+    byId("cancel-config").addEventListener("click", () => dialog.close());
+    byId("close-config").addEventListener("click", () => dialog.close());
+    byId("open-config").addEventListener("click", openConfig);
     byId("provider-form").addEventListener("submit", (event) => { event.preventDefault(); post({ type: "configure", config: currentConfig(), apiKey: byId("api-key").value }); });
-    byId("test-provider").addEventListener("click", () => { post({ type: "test-provider", config: currentConfig(), apiKey: byId("api-key").value }); });
+    byId("test-provider").addEventListener("click", () => {
+      // The button is type=button, so run the form's own validation (required URL / model) before posting.
+      if (byId("provider-form").reportValidity()) post({ type: "test-provider", config: currentConfig(), apiKey: byId("api-key").value });
+    });
     byId("ask-mode").addEventListener("click", () => { state.mode = "ask"; updateModeAvailability(); });
     byId("agent-mode").addEventListener("click", () => { if (!byId("agent-mode").disabled) { state.mode = "agent"; updateModeAvailability(); } });
     byId("send").addEventListener("click", sendPrompt); byId("stop").addEventListener("click", () => post({ type: "stop" }));
@@ -216,7 +227,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       if (data.type === "stream-delta") { const message = state.messages.find((item) => item.id === data.messageId); if (message) message.content = data.content; renderMessages(); }
       if (data.type === "stream-end") { state.running = false; renderState(); }
       if (data.type === "notice") { setStatus(data.message, data.level); if (data.level !== "error" && dialog.open && data.message === labels.configured) dialog.close(); }
-      if (data.type === "open-config") openConfig();
+      if (data.type === "open-config") openConfig(); // also resets configDismissed
       if (data.type === "activity") {
         const root = byId("activity");
         let row = root.querySelector('.activity-row[data-tool="' + (data.tool || "verification") + '"][data-seq="' + data.seq + '"]');

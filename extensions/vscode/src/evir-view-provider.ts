@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { AgentRunner, type ApprovalRequest } from "./agent-runner";
 import { ChangeTracker } from "./change-tracker";
 import { ConversationStore } from "./conversation-store";
-import { strings } from "./localization";
+import { resolveLanguage, setLanguageResolver, strings } from "./localization";
 import { ProviderClient } from "./provider-client";
 import { ProviderStore } from "./provider-store";
 import type { ConversationMode, HostMessage, ProviderConfig } from "./types";
@@ -20,9 +20,11 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private readonly disposables: vscode.Disposable[] = [];
   private readonly approvals = new Map<string, (approved: boolean) => void>();
   private view: vscode.WebviewView | undefined;
+  private panel: vscode.WebviewPanel | undefined;
   private controller: AbortController | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
+    setLanguageResolver(() => this.language());
     this.providerStore = new ProviderStore(context);
     this.conversationStore = new ConversationStore(context);
     this.changes = new ChangeTracker(context);
@@ -30,15 +32,30 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.disposables.push(
       vscode.workspace.onDidGrantWorkspaceTrust(() => void this.sendState()),
       vscode.workspace.onDidChangeWorkspaceFolders(() => void this.sendState()),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("evir.language")) void this.relocalize();
+      }),
     );
+  }
+
+  /** `evir.language`: "auto" follows the VS Code display language; "en" / "zh" force one. */
+  private language() {
+    const setting = vscode.workspace.getConfiguration("evir").get<string>("language", "auto");
+    return resolveLanguage(setting, vscode.env.language);
+  }
+
+  /** Re-renders every attached webview with the new catalog; each webview re-requests its state on load. */
+  private async relocalize(): Promise<void> {
+    for (const webview of [this.view?.webview, this.panel?.webview]) {
+      if (webview) webview.html = webviewHtml(webview, strings());
+    }
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     view.webview.options = { enableScripts: true };
-    view.webview.html = webviewHtml(view.webview, strings());
+    this.attach(view.webview);
     this.disposables.push(
-      view.webview.onDidReceiveMessage((raw: unknown) => void this.handleMessage(raw)),
       view.onDidDispose(() => {
         if (this.view === view) {
           this.view = undefined;
@@ -48,8 +65,42 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     );
   }
 
+  /** Wires one webview (sidebar view or editor panel) to the shared message handler. */
+  private attach(webview: vscode.Webview): void {
+    webview.html = webviewHtml(webview, strings());
+    this.disposables.push(
+      webview.onDidReceiveMessage((raw: unknown) => void this.handleMessage(raw)),
+    );
+  }
+
   async reveal(): Promise<void> {
     await vscode.commands.executeCommand("workbench.view.extension.evir");
+  }
+
+  /** Same view, but in an editor tab (shares state, conversation and approvals with the sidebar). */
+  openInEditor(): void {
+    if (this.panel) {
+      this.panel.reveal(this.panel.viewColumn, false);
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel(
+      EvirViewProvider.viewId,
+      "Evir",
+      { viewColumn: vscode.ViewColumn.Active },
+      { enableScripts: true, retainContextWhenHidden: true },
+    );
+    this.panel = panel;
+    this.attach(panel.webview);
+    this.disposables.push(
+      panel.onDidDispose(() => {
+        if (this.panel === panel) this.panel = undefined;
+      }),
+    );
+  }
+
+  /** VS Code's built-in picker: move the Evir view to the Side Bar, Secondary Side Bar or Panel. */
+  moveView(): Thenable<unknown> {
+    return vscode.commands.executeCommand("workbench.action.moveView", EvirViewProvider.viewId);
   }
 
   async openConfiguration(): Promise<void> {
@@ -79,6 +130,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   dispose(): void {
     this.stop();
+    this.panel?.dispose();
     for (const disposable of this.disposables) disposable.dispose();
   }
 
@@ -86,6 +138,14 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const text = strings();
     const parsed = webviewMessageSchema.safeParse(raw);
     if (!parsed.success) {
+      // A missing model ID is the common case (e.g. "Test connection" on an empty form): say so plainly.
+      const candidate = raw as { type?: unknown; config?: { modelId?: unknown } } | null;
+      const modelId =
+        typeof candidate?.config?.modelId === "string" ? candidate.config.modelId.trim() : "";
+      if ((candidate?.type === "configure" || candidate?.type === "test-provider") && !modelId) {
+        await this.notice("error", text.missingModel);
+        return;
+      }
       await this.notice("error", text.invalidMessage);
       return;
     }
@@ -317,6 +377,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private post(message: HostMessage): Thenable<boolean> {
-    return this.view?.webview.postMessage(message) ?? Promise.resolve(false);
+    const targets = [this.view?.webview, this.panel?.webview].filter(
+      (webview): webview is vscode.Webview => webview !== undefined,
+    );
+    if (targets.length === 0) return Promise.resolve(false);
+    return Promise.all(
+      targets.map((webview) => Promise.resolve(webview.postMessage(message)).catch(() => false)),
+    ).then((results) => results.some(Boolean));
   }
 }
