@@ -96,6 +96,15 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
     includeDiagnostics: z.boolean(),
   }),
   z.object({ type: z.literal("feedback-token"), token: z.string().max(4096) }),
+  z.object({ type: z.literal("select-session"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("new-session") }),
+  z.object({
+    type: z.literal("rename-session"),
+    id: z.string().min(1).max(64),
+    title: z.string().trim().max(120),
+  }),
+  z.object({ type: z.literal("delete-session"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("set-mode"), mode: z.enum(["ask", "agent"]) }),
 ]);
 
 export type WebviewMessage = z.infer<typeof webviewMessageSchema>;
@@ -109,6 +118,15 @@ export type HostMessage =
       activeProfileId?: string | undefined;
       hasApiKey: boolean;
       messages: ConversationMessage[];
+      sessions: Array<{
+        id: string;
+        title: string;
+        updatedAt: number;
+        mode?: string;
+        profileId?: string;
+      }>;
+      activeSessionId?: string | undefined;
+      activeTitle: string;
       running: boolean;
       workspaceName?: string;
       workspaceTrusted: boolean;
@@ -119,12 +137,18 @@ export type HostMessage =
         sendKey: "mod+enter" | "enter";
         maxSteps: number;
         showActivity: boolean;
+        defaultMode: ConversationMode;
       };
       loadError?: string | undefined;
     }
-  | { type: "stream-start"; messageId: string }
-  | { type: "stream-delta"; messageId: string; content: string }
-  | { type: "stream-end"; messageId: string; status: "complete" | "stopped" | "error" }
+  | { type: "stream-start"; messageId: string; sessionId?: string | undefined }
+  | { type: "stream-delta"; messageId: string; content: string; sessionId?: string | undefined }
+  | {
+      type: "stream-end";
+      messageId: string;
+      status: "complete" | "stopped" | "error";
+      sessionId?: string | undefined;
+    }
   | {
       /** VS-1 activity timeline row (tool / risk / approval / verification). */
       type: "activity";

@@ -137,6 +137,79 @@ try {
   await contentFrame.locator("#cancel-config").click();
   await contentFrame.locator("#provider-dialog").waitFor({ state: "hidden" });
 
+  // Default mode is Agent when the workspace is trusted and the model is tool-capable.
+  const defaultPressed = await contentFrame.locator("#agent-mode").getAttribute("aria-pressed");
+  if (defaultPressed !== "true") throw new Error("Agent should be the default mode when available");
+
+  // Conversations: new → list → rename → switch.
+  await contentFrame.locator("#new-session").click();
+  await contentFrame.locator("#empty").waitFor({ state: "visible" });
+  const titleAfterNew = await contentFrame.locator("#session-title").textContent();
+  if (titleAfterNew.trim() !== "")
+    throw new Error("A new conversation should have an empty title: " + titleAfterNew);
+  await contentFrame.locator("#session-title").click();
+  await contentFrame.locator("#sessions-dialog").waitFor({ state: "visible" });
+  await iframe.screenshot({ path: screenshotPath("evir-sessions") });
+  await contentFrame.locator("#close-sessions").click();
+  await contentFrame.locator("#rename-session").click();
+  await contentFrame.locator("#session-rename").fill("QA session");
+  await contentFrame.locator("#session-rename").press("Enter");
+  await contentFrame
+    .locator("#session-title")
+    .filter({ hasText: "QA session" })
+    .waitFor({ state: "visible", timeout: 5000 });
+  await contentFrame.locator("#new-session").click();
+  await contentFrame.locator("#session-title").click();
+  await contentFrame.locator("#sessions-dialog").waitFor({ state: "visible" });
+  const rows = contentFrame.locator("#sessions-list .session-row");
+  if ((await rows.count()) !== 2)
+    throw new Error("Expected 2 conversations in history, got " + (await rows.count()));
+  await rows.filter({ hasText: "QA session" }).click();
+  await contentFrame.locator("#sessions-dialog").waitFor({ state: "hidden" });
+  await contentFrame
+    .locator("#session-title")
+    .filter({ hasText: "QA session" })
+    .waitFor({ state: "visible", timeout: 5000 });
+
+  // A run in another conversation must not inject messages into the one being viewed.
+  await contentFrame.locator("html").evaluate(() => {
+    const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
+    send({ type: "stream-start", messageId: "foreign-1", sessionId: "not-the-active-one" });
+    send({
+      type: "stream-delta",
+      messageId: "foreign-1",
+      content: "leaked",
+      sessionId: "not-the-active-one",
+    });
+    send({
+      type: "stream-end",
+      messageId: "foreign-1",
+      status: "complete",
+      sessionId: "not-the-active-one",
+    });
+  });
+  await page.waitForTimeout(300);
+  if ((await contentFrame.locator("#messages").textContent()).includes("leaked"))
+    throw new Error("A stream from another conversation leaked into the active view");
+  if ((await contentFrame.locator("#send").isEnabled()) !== true)
+    throw new Error("A foreign stream-end must not leave the composer locked");
+
+  // Mode toggle is per conversation and sticks after switching (no bounce back).
+  await contentFrame.locator("#ask-mode").click();
+  await contentFrame
+    .locator('#ask-mode[aria-pressed="true"]')
+    .waitFor({ state: "attached", timeout: 5000 });
+  await page.waitForTimeout(800);
+  if ((await contentFrame.locator("#ask-mode").getAttribute("aria-pressed")) !== "true")
+    throw new Error("Ask mode bounced back after state refresh");
+  await contentFrame.locator("#agent-mode").click();
+  await contentFrame
+    .locator('#agent-mode[aria-pressed="true"]')
+    .waitFor({ state: "attached", timeout: 5000 });
+  await page.waitForTimeout(800);
+  if ((await contentFrame.locator("#agent-mode").getAttribute("aria-pressed")) !== "true")
+    throw new Error("Agent mode bounced back after state refresh");
+
   // Toolbar model picker reflects the saved profile.
   const modelText = await contentFrame
     .locator("#model")
@@ -231,6 +304,10 @@ try {
     send({
       type: "state",
       mode: "agent",
+      activeSessionId: "s-shots",
+      sessions: [
+        { id: "s-shots", title: "Command reference", updatedAt: Date.now(), mode: "agent" },
+      ],
       messages: [
         {
           id: "u1",
@@ -240,12 +317,13 @@ try {
         },
       ],
     });
-    send({ type: "stream-start", messageId: "a1" });
+    send({ type: "stream-start", messageId: "a1", sessionId: "s-shots" });
     send({ type: "activity", event: "tool-completed", seq: 1, tool: "search_files", risk: "read" });
     send({ type: "activity", event: "tool-completed", seq: 2, tool: "read_file", risk: "read" });
     send({
       type: "stream-delta",
       messageId: "a1",
+      sessionId: "s-shots",
       content:
         "Commands are declared in `package.json` under `contributes.commands` and activated from `src/extension.ts`.\n\n" +
         "- `evir.open` — opens the Evir view\n" +
@@ -255,7 +333,7 @@ try {
         "- `evir.showLastDiff` / `evir.revertLastChange` — inspect or roll back the last file write\n\n" +
         "I'll add this list to the README now — you'll get an approval prompt before anything is written.",
     });
-    send({ type: "stream-end" });
+    send({ type: "stream-end", sessionId: "s-shots" });
     send({
       type: "approval",
       requestId: "00000000-0000-4000-8000-000000000001",

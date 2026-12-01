@@ -17,6 +17,15 @@ import { webviewMessageSchema } from "./types";
 import { webviewHtml } from "./webview-html";
 import { WorkspaceTools } from "./workspace-tools";
 
+const CONSENT_KEY = "evir.agentConsent";
+
+/** Identifies the workspace folder + model endpoint a consent was given for. */
+function agentConsentKey(config: ProviderConfig): string | undefined {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (!folder) return undefined;
+  return `${folder.uri.toString()}|${config.baseUrl}`;
+}
+
 const FEEDBACK_REPO = "z-Zihan/Evir";
 const FEEDBACK_LABELS = ["feedback"];
 const SECRET_FEEDBACK_TOKEN = "evir.feedback.githubToken";
@@ -223,10 +232,97 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
   }
 
+  /** Starts a new conversation; the previous one stays in history. */
   async newConversation(): Promise<void> {
     this.stop();
-    await this.conversationStore.clear();
+    await this.conversationStore.create(
+      vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent"),
+      this.providerStore.activeProfileId,
+    );
     await this.sendState();
+  }
+
+  private currentMode(): ConversationMode {
+    const session = this.conversationStore.active();
+    if (session?.mode) return session.mode;
+    return vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent");
+  }
+
+  async selectSession(id: string): Promise<void> {
+    if (id === this.conversationStore.active()?.id) return;
+    this.stop();
+    await this.conversationStore.select(id);
+    await this.restoreActiveProfile();
+    await this.sendState();
+  }
+
+  /** Applies the model profile saved with the active conversation (legacy conversations without one keep the current selection). */
+  private async restoreActiveProfile(): Promise<void> {
+    const profileId = this.conversationStore.active()?.profileId;
+    if (
+      profileId &&
+      this.providerStore.get(profileId) &&
+      profileId !== this.providerStore.activeProfileId
+    ) {
+      await this.providerStore.selectProfile(profileId);
+    }
+  }
+
+  async renameSession(id?: string, title?: string): Promise<void> {
+    const session = id ? this.conversationStore.get(id) : this.conversationStore.active();
+    if (!session) return;
+    const next =
+      title ??
+      (await vscode.window.showInputBox({
+        title: strings().renameConversation,
+        value: session.title,
+        prompt: strings().conversationTitlePlaceholder,
+      }));
+    if (next === undefined) return;
+    await this.conversationStore.rename(session.id, next);
+    await this.sendState();
+  }
+
+  async deleteSession(id?: string): Promise<void> {
+    const session = id ? this.conversationStore.get(id) : this.conversationStore.active();
+    if (!session) return;
+    const text = strings();
+    const confirmed = await vscode.window.showWarningMessage(
+      text.confirmDelete,
+      { modal: true },
+      text.deleteConversation,
+    );
+    if (confirmed !== text.deleteConversation) return;
+    if (session.id === this.conversationStore.active()?.id) this.stop();
+    await this.conversationStore.delete(session.id);
+    if (!this.conversationStore.active()) await this.conversationStore.create();
+    await this.restoreActiveProfile();
+    await this.sendState();
+  }
+
+  /** QuickPick over saved conversations. */
+  async history(): Promise<void> {
+    const text = strings();
+    const sessions = this.conversationStore.list();
+    if (!sessions.length) {
+      await this.newConversation();
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(
+      [
+        ...sessions.map((s) => ({
+          label: `${s.id === this.conversationStore.active()?.id ? "$(check) " : ""}${s.title || text.untitled}`,
+          description: new Date(s.updatedAt).toLocaleString(),
+          detail: `${s.messages.length} ${text.messageCount}${s.mode ? ` · ${s.mode === "agent" ? text.agent : text.ask}` : ""}${s.profileId ? ` · ${this.providerStore.get(s.profileId)?.name ?? s.profileId}` : ""}`,
+          id: s.id,
+        })),
+        { label: "$(add) " + text.newConversation, id: "" },
+      ],
+      { title: text.sessionsTitle, matchOnDescription: true, matchOnDetail: true },
+    );
+    if (!picked) return;
+    if (!picked.id) await this.newConversation();
+    else await this.selectSession(picked.id);
   }
 
   stop(): void {
@@ -312,6 +408,14 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (message.type === "send") await this.send(message.text, message.mode);
       if (message.type === "stop") this.stop();
       if (message.type === "new-conversation") await this.newConversation();
+      if (message.type === "new-session") await this.newConversation();
+      if (message.type === "select-session") await this.selectSession(message.id);
+      if (message.type === "rename-session") await this.renameSession(message.id, message.title);
+      if (message.type === "delete-session") await this.deleteSession(message.id);
+      if (message.type === "set-mode") {
+        await this.conversationStore.setMode(message.mode);
+        await this.sendState();
+      }
       if (message.type === "approve" || message.type === "deny") {
         const resolve = this.approvals.get(message.requestId);
         if (resolve) {
@@ -343,8 +447,28 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private async send(input: string, mode: ConversationMode): Promise<void> {
-    const text = strings();
+    // Take the run lock synchronously, before any await: two views (sidebar + editor tab)
+    // or a double click must not both pass the check and start parallel runs.
     if (this.controller) return;
+    const controller = new AbortController();
+    this.controller = controller;
+    const release = async () => {
+      if (this.controller === controller) this.controller = undefined;
+      await vscode.commands.executeCommand("setContext", "evir.isRunning", false);
+    };
+    try {
+      await this.runTurn(input, mode, controller);
+    } finally {
+      await release();
+    }
+  }
+
+  private async runTurn(
+    input: string,
+    mode: ConversationMode,
+    controller: AbortController,
+  ): Promise<void> {
+    const text = strings();
     const credentials = await this.credentials();
     if (!credentials) {
       await this.notice("error", text.missingProvider);
@@ -352,8 +476,14 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       return;
     }
     if (mode === "agent" && !this.agentAvailable(credentials.config)) {
-      await this.notice("warning", text.noWorkspace);
-      return;
+      if (!this.agentEligible(credentials.config)) {
+        await this.notice("warning", text.noWorkspace);
+        return;
+      }
+      if (!(await this.requestAgentConsent(credentials.config))) {
+        await this.notice("info", text.agentConsentDeclined);
+        return;
+      }
     }
 
     const userMessage = {
@@ -362,18 +492,34 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       content: input,
       createdAt: Date.now(),
     };
-    await this.conversationStore.append(userMessage);
-    await this.sendState(mode);
-
-    const assistantId = crypto.randomUUID();
-    const controller = new AbortController();
-    this.controller = controller;
+    const runSession = await this.conversationStore.append(userMessage, {
+      mode,
+      ...(this.providerStore.activeProfileId
+        ? { profileId: this.providerStore.activeProfileId }
+        : {}),
+    });
+    // Snapshot everything this run belongs to. The user may switch conversations or
+    // models while the model is answering; the run keeps its own history and credentials.
+    const runSessionId = runSession?.id;
+    const history = (this.conversationStore.get(runSessionId ?? "")?.messages ?? []).map(
+      ({ role, content }) => ({ role, content }),
+    );
     await vscode.commands.executeCommand("setContext", "evir.isRunning", true);
-    await this.post({ type: "stream-start", messageId: assistantId });
-    const history = this.conversationStore.list().map(({ role, content }) => ({ role, content }));
+    await this.sendState(mode);
+    const assistantId = crypto.randomUUID();
+    await this.post({
+      type: "stream-start",
+      messageId: assistantId,
+      ...(runSessionId ? { sessionId: runSessionId } : {}),
+    });
     let activitySeq = 0;
     const onDelta = (content: string) =>
-      void this.post({ type: "stream-delta", messageId: assistantId, content });
+      void this.post({
+        type: "stream-delta",
+        messageId: assistantId,
+        content,
+        ...(runSessionId ? { sessionId: runSessionId } : {}),
+      });
     try {
       const result =
         mode === "agent"
@@ -439,13 +585,21 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
             : "complete";
       const finalContent = result.content || (result.error ? `Error: ${result.error}` : "");
       await this.post({ type: "stream-delta", messageId: assistantId, content: finalContent });
-      await this.conversationStore.append({
-        id: assistantId,
-        role: "assistant",
-        content: finalContent,
-        createdAt: Date.now(),
+      await this.conversationStore.append(
+        {
+          id: assistantId,
+          role: "assistant",
+          content: finalContent,
+          createdAt: Date.now(),
+        },
+        runSessionId ? { sessionId: runSessionId } : undefined,
+      );
+      await this.post({
+        type: "stream-end",
+        messageId: assistantId,
+        status,
+        ...(runSessionId ? { sessionId: runSessionId } : {}),
       });
-      await this.post({ type: "stream-end", messageId: assistantId, status });
       if (result.error && !controller.signal.aborted) await this.notice("error", result.error);
       if (controller.signal.aborted) await this.notice("info", text.stopped);
     } catch (error) {
@@ -454,16 +608,18 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         type: "stream-end",
         messageId: assistantId,
         status: stopped ? "stopped" : "error",
+        ...(runSessionId ? { sessionId: runSessionId } : {}),
       });
       if (stopped) await this.notice("info", text.stopped);
       else throw error;
-    } finally {
-      if (this.controller === controller) this.controller = undefined;
-      await vscode.commands.executeCommand("setContext", "evir.isRunning", false);
     }
   }
 
   private agentAvailable(config: ProviderConfig): boolean {
+    return this.agentEligible(config) && this.agentConsentGiven(config);
+  }
+
+  private agentEligible(config: ProviderConfig): boolean {
     const folders = vscode.workspace.workspaceFolders ?? [];
     return (
       config.toolCalling &&
@@ -471,6 +627,38 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       folders.length > 0 &&
       folders.every((folder) => folder.uri.scheme === "file")
     );
+  }
+
+  /**
+   * Agent reads project files and sends them to the configured model endpoint. That needs an
+   * explicit, per-workspace consent the first time (and again when the endpoint changes) —
+   * Workspace Trust alone is not permission to send code to a third-party provider.
+   */
+  private agentConsentGiven(config: ProviderConfig): boolean {
+    const key = agentConsentKey(config);
+    return Boolean(key && this.context.workspaceState.get<string>(CONSENT_KEY) === key);
+  }
+
+  private async requestAgentConsent(config: ProviderConfig): Promise<boolean> {
+    const text = strings();
+    const key = agentConsentKey(config);
+    if (!key) return false;
+    if (this.context.workspaceState.get<string>(CONSENT_KEY) === key) return true;
+    let host = config.baseUrl;
+    try {
+      host = new URL(config.baseUrl).host;
+    } catch {
+      /* keep raw */
+    }
+    const folder = vscode.workspace.workspaceFolders?.[0]?.name ?? "";
+    const choice = await vscode.window.showWarningMessage(
+      text.agentConsent.replace("{folder}", folder).replace("{host}", host),
+      { modal: true },
+      text.agentConsentAllow,
+    );
+    if (choice !== text.agentConsentAllow) return false;
+    await this.context.workspaceState.update(CONSENT_KEY, key);
+    return true;
   }
 
   private requestApproval(request: ApprovalRequest, signal: AbortSignal): Promise<boolean> {
@@ -505,15 +693,18 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     sendKey: "mod+enter" | "enter";
     maxSteps: number;
     showActivity: boolean;
+    defaultMode: ConversationMode;
   } {
     const c = vscode.workspace.getConfiguration("evir");
     const language = c.get<string>("language", "auto");
     const sendKey = c.get<string>("sendKey", "mod+enter");
+    const mode = c.get<string>("defaultMode", "agent");
     return {
       language: language === "en" || language === "zh" ? language : "auto",
       sendKey: sendKey === "enter" ? "enter" : "mod+enter",
       maxSteps: Math.min(50, Math.max(1, Number(c.get<number>("agent.maxSteps", 10)) || 10)),
       showActivity: c.get<boolean>("agent.showActivity", true),
+      defaultMode: mode === "ask" ? "ask" : "agent",
     };
   }
 
@@ -528,15 +719,21 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     };
   }
 
+  /** Mode the user has chosen for the active conversation; falls back to the `evir.defaultMode` setting. */
+  private selectedMode(): ConversationMode {
+    return (
+      this.conversationStore.active()?.mode ??
+      vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent")
+    );
+  }
+
   private async sendState(mode?: ConversationMode): Promise<void> {
     await this.providerStore.whenReady();
     const config = this.providerStore.getConfig();
     const apiKey = await this.providerStore.getApiKey();
     const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
     const configured = Boolean(config && (apiKey || config.protocolId === "ollama-native"));
-    const defaultMode = vscode.workspace
-      .getConfiguration("evir")
-      .get<ConversationMode>("defaultMode", "ask");
+    const defaultMode = this.selectedMode();
     await this.post({
       type: "state",
       configured,
@@ -546,11 +743,20 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         .map((p) => ({ id: p.id, name: p.name, modelId: p.modelId, protocolId: p.protocolId })),
       activeProfileId: this.providerStore.activeProfileId,
       hasApiKey: Boolean(apiKey),
+      sessions: this.conversationStore.list().map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        ...(s.mode ? { mode: s.mode } : {}),
+        ...(s.profileId ? { profileId: s.profileId } : {}),
+      })),
+      activeSessionId: this.conversationStore.active()?.id,
+      activeTitle: this.conversationStore.active()?.title ?? "",
       settings: this.readSettings(),
       ...(this.providerStore.getLoadError()
         ? { loadError: this.providerStore.getLoadError() }
         : {}),
-      messages: [...this.conversationStore.list()],
+      messages: [...(this.conversationStore.active()?.messages ?? [])],
       running: Boolean(this.controller),
       ...(workspaceFolder ? { workspaceName: workspaceFolder.name } : {}),
       workspaceTrusted: vscode.workspace.isTrusted,

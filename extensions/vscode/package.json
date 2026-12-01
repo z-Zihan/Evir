@@ -2,7 +2,7 @@
   "name": "evir",
   "displayName": "Evir — local-first AI agent (bring your own model)",
   "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "zZihan",
   "license": "MIT",
   "repository": {
@@ -49,7 +49,10 @@
     "onCommand:evir.revertLastChange",
     "onCommand:evir.settings",
     "onCommand:evir.selectProfile",
-    "onCommand:evir.feedback"
+    "onCommand:evir.feedback",
+    "onCommand:evir.history",
+    "onCommand:evir.renameConversation",
+    "onCommand:evir.deleteConversation"
   ],
   "contributes": {
     "viewsContainers": {
@@ -121,6 +124,21 @@
         "command": "evir.feedback",
         "title": "Evir: Feedback",
         "icon": "$(comment)"
+      },
+      {
+        "command": "evir.history",
+        "title": "Evir: History",
+        "icon": "$(history)"
+      },
+      {
+        "command": "evir.renameConversation",
+        "title": "Evir: Rename Conversation",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "evir.deleteConversation",
+        "title": "Evir: Delete Conversation",
+        "icon": "$(trash)"
       }
     ],
     "menus": {
@@ -156,8 +174,9 @@
             "ask",
             "agent"
           ],
-          "default": "ask",
-          "description": "Default mode for new conversations. Agent requires a trusted local workspace and a tool-capable model."
+          "default": "agent",
+          "description": "Default mode for new conversations. Agent requires a trusted local workspace and a tool-capable model.",
+          "markdownDescription": "Default mode for new conversations. `agent` lets the model decide when to read or edit files (writes and commands still need approval); it falls back to `ask` with a visible reason when the workspace is not trusted/local or the model is not tool-capable. `ask` never touches the workspace."
         },
         "evir.language": {
           "type": "string",
