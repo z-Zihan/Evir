@@ -138,6 +138,47 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     );
   }
 
+  /** Composer "+" button: pick workspace files and reference them (Agent reads them on demand). */
+  private async attachFiles(): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!folders.length) {
+      await this.notice("warning", strings().noWorkspace);
+      return;
+    }
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      openLabel: strings().attachFile,
+      ...(folders[0] ? { defaultUri: folders[0].uri } : {}),
+      filters: {
+        Text: [
+          "ts",
+          "tsx",
+          "js",
+          "jsx",
+          "mjs",
+          "json",
+          "md",
+          "py",
+          "rs",
+          "go",
+          "java",
+          "kt",
+          "rb",
+          "css",
+          "scss",
+          "html",
+          "yaml",
+          "yml",
+          "toml",
+          "txt",
+        ],
+      },
+    });
+    if (!picked?.length) return;
+    const references = picked.map((uri) => `@${resourceReference(uri)}`).join(" ");
+    await this.insertText(`${references}\n`);
+  }
+
   /** Explorer / editor title bar: the file itself (Agent reads it on demand). */
   async addFileToChat(resource?: vscode.Uri): Promise<void> {
     const target = resource ?? vscode.window.activeTextEditor?.document.uri;
@@ -490,6 +531,11 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (message.type === "select-session") await this.selectSession(message.id);
       if (message.type === "rename-session") await this.renameSession(message.id, message.title);
       if (message.type === "delete-session") await this.deleteSession(message.id);
+      if (message.type === "attach") await this.attachFiles();
+      if (message.type === "set-permission") {
+        await this.conversationStore.setPermission(message.level);
+        await this.sendState();
+      }
       if (message.type === "set-mode") {
         await this.conversationStore.setMode(message.mode);
         await this.sendState();
@@ -611,6 +657,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               signal: controller.signal,
               onDelta,
               requestApproval: (request) => this.requestApproval(request, controller.signal),
+              permission: this.conversationStore.get(runSessionId ?? "")?.permission ?? "ask-each",
               maxSteps: this.readSettings().maxSteps,
               modelOptions: this.modelOptions(credentials.config),
               onEvent: (event) => {
@@ -841,6 +888,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       })),
       activeSessionId: this.conversationStore.active()?.id,
       activeTitle: this.conversationStore.active()?.title ?? "",
+      permission: this.conversationStore.active()?.permission ?? "ask-each",
       settings: this.readSettings(),
       ...(this.providerStore.getLoadError()
         ? { loadError: this.providerStore.getLoadError() }

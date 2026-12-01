@@ -38,6 +38,8 @@ declare global {
   }
 }
 
+export type PermissionLevel = "ask-each" | "auto-write" | "read-only";
+
 export type ConversationMode = "ask" | "agent";
 
 export interface ConversationMessage {
@@ -110,6 +112,12 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
     title: z.string().trim().max(120),
   }),
   z.object({ type: z.literal("delete-session"), id: z.string().min(1).max(64) }),
+  /** Permission level for the active conversation: "ask-each" (default), "auto-write" (files yes, commands still ask), "read-only". */
+  z.object({
+    type: z.literal("set-permission"),
+    level: z.enum(["ask-each", "auto-write", "read-only"]),
+  }),
+  z.object({ type: z.literal("attach") }),
   z.object({ type: z.literal("set-mode"), mode: z.enum(["ask", "agent"]) }),
 ]);
 
@@ -133,6 +141,7 @@ export type HostMessage =
       }>;
       activeSessionId?: string | undefined;
       activeTitle: string;
+      permission: PermissionLevel;
       running: boolean;
       workspaceName?: string;
       workspaceTrusted: boolean;

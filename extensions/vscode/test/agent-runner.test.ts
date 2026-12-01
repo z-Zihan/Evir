@@ -295,3 +295,92 @@ describe("AgentRunner activity events (VS-1)", () => {
     if (failure?.kind === "tool-failed") expect(failure.reason).toContain("disk full");
   });
 });
+
+describe("AgentRunner permission levels", () => {
+  function permissionFixture() {
+    const write = vi.fn(() => Promise.resolve("Wrote a.ts"));
+    const run = vi.fn(() => Promise.resolve("ran"));
+    const tools: ExtensionTool[] = [
+      {
+        name: "write_file",
+        description: "Write",
+        parameters: { type: "object" },
+        risk: "write",
+        execute: write,
+      },
+      {
+        name: "run_command",
+        description: "Run",
+        parameters: { type: "object" },
+        risk: "execute",
+        execute: run,
+      },
+    ];
+    const turns = [
+      turn({
+        toolCalls: [
+          {
+            id: "w",
+            name: "write_file",
+            arguments: JSON.stringify({ path: "a.ts", content: "1" }),
+          },
+          {
+            id: "r",
+            name: "run_command",
+            arguments: JSON.stringify({ program: "npm", args: ["test"] }),
+          },
+        ],
+      }),
+      turn({ content: "Done" }),
+    ];
+    const stream: ProviderClient["stream"] = vi.fn(() =>
+      Promise.resolve(turns.shift() ?? turn({ content: "Done" })),
+    );
+    const runner = new AgentRunner({ stream }, { list: () => tools });
+    const requestApproval = vi.fn(() => Promise.resolve(true));
+    return { runner, write, run, requestApproval };
+  }
+  const runWith = (
+    test: ReturnType<typeof permissionFixture>,
+    permission: "ask-each" | "auto-write" | "read-only",
+  ) =>
+    test.runner.run({
+      config,
+      apiKey: "key",
+      history: [{ role: "user", content: "do it" }],
+      workspaceNames: ["project"],
+      signal: new AbortController().signal,
+      onDelta: () => undefined,
+      requestApproval: test.requestApproval,
+      permission,
+    });
+
+  it("ask-each: every write and command asks", async () => {
+    const test = permissionFixture();
+    await runWith(test, "ask-each");
+    expect(test.requestApproval).toHaveBeenCalledTimes(2);
+    expect(test.write).toHaveBeenCalledOnce();
+    expect(test.run).toHaveBeenCalledOnce();
+  });
+
+  it("auto-write: file writes go through, commands still ask", async () => {
+    const test = permissionFixture();
+    await runWith(test, "auto-write");
+    expect(test.write).toHaveBeenCalledOnce();
+    expect(test.run).toHaveBeenCalledOnce();
+    expect(test.requestApproval).toHaveBeenCalledTimes(1);
+    expect(test.requestApproval.mock.calls[0]?.[0].title).toBe("run_command");
+  });
+
+  it("read-only: writes and commands are refused without asking, and the run is incomplete", async () => {
+    const test = permissionFixture();
+    const result = await runWith(test, "read-only");
+    expect(test.requestApproval).not.toHaveBeenCalled();
+    expect(test.write).not.toHaveBeenCalled();
+    expect(test.run).not.toHaveBeenCalled();
+    expect(result.unresolvedFailures).toEqual([
+      "write_file (read-only mode)",
+      "run_command (read-only mode)",
+    ]);
+  });
+});
