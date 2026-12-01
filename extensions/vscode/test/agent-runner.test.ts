@@ -337,7 +337,9 @@ describe("AgentRunner permission levels", () => {
       Promise.resolve(turns.shift() ?? turn({ content: "Done" })),
     );
     const runner = new AgentRunner({ stream }, { list: () => tools });
-    const requestApproval = vi.fn((_request: { title: string }) => Promise.resolve(true));
+    const requestApproval = vi.fn<(request: { title: string }) => Promise<boolean>>(() =>
+      Promise.resolve(true),
+    );
     return { runner, write, run, requestApproval };
   }
   const runWith = (
