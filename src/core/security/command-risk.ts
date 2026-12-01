@@ -177,8 +177,15 @@ const hasInlineCode = (argv: readonly string[]): boolean =>
 const hasRemoteUrl = (argv: readonly string[]): boolean =>
   argv.some((arg) => /^(https?|git\+https?|ssh|git):\/\//.test(arg));
 
+/** Interpreter flags that run a *known runner* rather than an arbitrary script. */
+const RUNNER_FLAGS = new Set(["--test", "--check", "-m"]);
+
 function interpreterRisk(argv: readonly string[]): RiskLevel {
   if (hasInlineCode(argv)) return L4;
+  // `node --test`, `python -m pytest`, `node --check x.js`: the interpreter's own
+  // test runner / module flag — project test infrastructure, not an opaque script.
+  const first = argv[0];
+  if (first && RUNNER_FLAGS.has(first) && !hasInlineCode(argv.slice(1))) return L3;
   // `bash deploy.sh` / `node scripts/x.js`: a script whose contents we cannot read.
   return positional(argv).value ? L4 : L3;
 }

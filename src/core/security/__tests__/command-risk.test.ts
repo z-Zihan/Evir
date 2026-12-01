@@ -17,6 +17,11 @@ describe("commandRiskLevel", () => {
       cmd("tsc", "--noEmit"),
       cmd("make"),
       cmd("ls", "-la"),
+      // Interpreter's own test runner / module flag is project test infrastructure.
+      cmd("node", "--test", "test/math.test.js"),
+      cmd("node", "--test", "test/*.test.js"),
+      cmd("node", "--check", "src/a.js"),
+      cmd("python3", "-m", "pytest", "tests/"),
       cmd("cargo", "test"),
       cmd("cargo", "build", "--release"),
       cmd("pip", "install", "-r", "requirements.txt"),
