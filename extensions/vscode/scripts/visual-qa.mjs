@@ -171,6 +171,22 @@ try {
     .filter({ hasText: "QA session" })
     .waitFor({ state: "visible", timeout: 5000 });
 
+  // Mode toggle is per conversation and sticks after switching (no bounce back).
+  await contentFrame.locator("#ask-mode").click();
+  await contentFrame
+    .locator('#ask-mode[aria-pressed="true"]')
+    .waitFor({ state: "attached", timeout: 5000 });
+  await page.waitForTimeout(800);
+  if ((await contentFrame.locator("#ask-mode").getAttribute("aria-pressed")) !== "true")
+    throw new Error("Ask mode bounced back after state refresh");
+  await contentFrame.locator("#agent-mode").click();
+  await contentFrame
+    .locator('#agent-mode[aria-pressed="true"]')
+    .waitFor({ state: "attached", timeout: 5000 });
+  await page.waitForTimeout(800);
+  if ((await contentFrame.locator("#agent-mode").getAttribute("aria-pressed")) !== "true")
+    throw new Error("Agent mode bounced back after state refresh");
+
   // Toolbar model picker reflects the saved profile.
   const modelText = await contentFrame
     .locator("#model")

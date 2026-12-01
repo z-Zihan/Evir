@@ -71,8 +71,7 @@ export class ConversationStore {
       };
       this.sessions = [session];
       this.activeId = session.id;
-      void this.persist();
-      void context.workspaceState.update(LEGACY_KEY, undefined);
+      void this.persist().then(() => context.workspaceState.update(LEGACY_KEY, undefined));
     }
   }
 
@@ -108,15 +107,24 @@ export class ConversationStore {
       messages: [],
     };
     this.sessions.unshift(session);
-    // Drop the oldest *other* conversations when the cap is hit; never the new one.
+    // When the cap is hit, drop the conversations that were touched longest ago.
     if (this.sessions.length > MAX_SESSIONS) {
       this.sessions = this.sessions
-        .filter((s, index) => index < MAX_SESSIONS || s.id === session.id)
+        .slice()
+        .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, MAX_SESSIONS);
     }
     this.activeId = session.id;
     await this.persist();
     return session;
+  }
+
+  /** Sets the mode of the active conversation (the toolbar toggle is per conversation). */
+  async setMode(mode: ConversationMode): Promise<void> {
+    const session = this.active();
+    if (!session) return;
+    session.mode = mode;
+    await this.persist();
   }
 
   async rename(id: string, title: string): Promise<void> {
@@ -135,26 +143,34 @@ export class ConversationStore {
   }
 
   /** Appends to the active session (creating one if none exists) and derives a title from the first user message. */
+  /**
+   * Appends to a conversation. Pass `meta.sessionId` when the message belongs to a run that
+   * started in that conversation, so a reply never lands in the conversation the user
+   * switched to while the model was still answering.
+   */
   async append(
     message: ConversationMessage,
-    meta?: { mode?: ConversationMode; profileId?: string },
+    meta?: { mode?: ConversationMode; profileId?: string; sessionId?: string },
   ): Promise<Session | undefined> {
-    let session = this.active();
-    if (!session) session = await this.create(meta?.mode, meta?.profileId);
-    session.messages = [...session.messages, message].slice(-MAX_MESSAGES);
-    session.updatedAt = Date.now();
-    if (!session.title && message.role === "user") session.title = titleFrom([message]);
-    if (meta?.mode) session.mode = meta.mode;
-    if (meta?.profileId) session.profileId = meta.profileId;
+    const session = meta?.sessionId ? this.get(meta.sessionId) : this.active();
+    const target = session ?? (await this.create(meta?.mode, meta?.profileId));
+    target.messages = [...target.messages, message].slice(-MAX_MESSAGES);
+    target.updatedAt = Date.now();
+    if (!target.title && message.role === "user") target.title = titleFrom([message]);
+    if (meta?.mode) target.mode = meta.mode;
+    if (meta?.profileId) target.profileId = meta.profileId;
     await this.persist();
-    return session;
+    return target;
   }
 
   async replace(id: string, content: string): Promise<void> {
-    const session = this.active();
-    if (!session) return;
-    session.messages = session.messages.map((m) => (m.id === id ? { ...m, content } : m));
-    await this.persist();
+    for (const session of this.sessions) {
+      const index = session.messages.findIndex((m) => m.id === id);
+      if (index < 0) continue;
+      session.messages[index] = { ...session.messages[index]!, content };
+      await this.persist();
+      return;
+    }
   }
 
   private has(id: string): boolean {

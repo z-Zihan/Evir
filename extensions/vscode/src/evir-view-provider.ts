@@ -237,6 +237,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   async selectSession(id: string): Promise<void> {
+    if (id === this.conversationStore.active()?.id) return;
     this.stop();
     const session = await this.conversationStore.select(id);
     if (session?.profileId && this.providerStore.get(session.profileId)) {
@@ -289,7 +290,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         ...sessions.map((s) => ({
           label: `${s.id === this.conversationStore.active()?.id ? "$(check) " : ""}${s.title || text.untitled}`,
           description: new Date(s.updatedAt).toLocaleString(),
-          detail: `${s.messages.length} 条 · ${s.mode ?? "ask"}${s.profileId ? ` · ${this.providerStore.get(s.profileId)?.name ?? s.profileId}` : ""}`,
+          detail: `${s.messages.length} ${text.messageCount}${s.mode ? ` · ${s.mode === "agent" ? text.agent : text.ask}` : ""}${s.profileId ? ` · ${this.providerStore.get(s.profileId)?.name ?? s.profileId}` : ""}`,
           id: s.id,
         })),
         { label: "$(add) " + text.newConversation, id: "" },
@@ -388,6 +389,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (message.type === "select-session") await this.selectSession(message.id);
       if (message.type === "rename-session") await this.renameSession(message.id, message.title);
       if (message.type === "delete-session") await this.deleteSession(message.id);
+      if (message.type === "set-mode") {
+        await this.conversationStore.setMode(message.mode);
+        await this.sendState();
+      }
       if (message.type === "approve" || message.type === "deny") {
         const resolve = this.approvals.get(message.requestId);
         if (resolve) {
@@ -438,10 +443,15 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       content: input,
       createdAt: Date.now(),
     };
-    await this.conversationStore.append(userMessage, {
+    const runSession = await this.conversationStore.append(userMessage, {
       mode,
-      profileId: this.providerStore.activeProfileId,
+      ...(this.providerStore.activeProfileId
+        ? { profileId: this.providerStore.activeProfileId }
+        : {}),
     });
+    // The reply must land in the conversation this run started in, even if the user
+    // starts or switches conversations while the model is still answering.
+    const runSessionId = runSession?.id;
     await this.sendState(mode);
 
     const assistantId = crypto.randomUUID();
@@ -521,12 +531,15 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
             : "complete";
       const finalContent = result.content || (result.error ? `Error: ${result.error}` : "");
       await this.post({ type: "stream-delta", messageId: assistantId, content: finalContent });
-      await this.conversationStore.append({
-        id: assistantId,
-        role: "assistant",
-        content: finalContent,
-        createdAt: Date.now(),
-      });
+      await this.conversationStore.append(
+        {
+          id: assistantId,
+          role: "assistant",
+          content: finalContent,
+          createdAt: Date.now(),
+        },
+        runSessionId ? { sessionId: runSessionId } : undefined,
+      );
       await this.post({ type: "stream-end", messageId: assistantId, status });
       if (result.error && !controller.signal.aborted) await this.notice("error", result.error);
       if (controller.signal.aborted) await this.notice("info", text.stopped);
@@ -587,15 +600,18 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     sendKey: "mod+enter" | "enter";
     maxSteps: number;
     showActivity: boolean;
+    defaultMode: ConversationMode;
   } {
     const c = vscode.workspace.getConfiguration("evir");
     const language = c.get<string>("language", "auto");
     const sendKey = c.get<string>("sendKey", "mod+enter");
+    const mode = c.get<string>("defaultMode", "agent");
     return {
       language: language === "en" || language === "zh" ? language : "auto",
       sendKey: sendKey === "enter" ? "enter" : "mod+enter",
       maxSteps: Math.min(50, Math.max(1, Number(c.get<number>("agent.maxSteps", 10)) || 10)),
       showActivity: c.get<boolean>("agent.showActivity", true),
+      defaultMode: mode === "ask" ? "ask" : "agent",
     };
   }
 
@@ -610,15 +626,21 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     };
   }
 
+  /** Mode the user has chosen for the active conversation; falls back to the `evir.defaultMode` setting. */
+  private selectedMode(): ConversationMode {
+    return (
+      this.conversationStore.active()?.mode ??
+      vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent")
+    );
+  }
+
   private async sendState(mode?: ConversationMode): Promise<void> {
     await this.providerStore.whenReady();
     const config = this.providerStore.getConfig();
     const apiKey = await this.providerStore.getApiKey();
     const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
     const configured = Boolean(config && (apiKey || config.protocolId === "ollama-native"));
-    const defaultMode =
-      this.conversationStore.active()?.mode ??
-      vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent");
+    const defaultMode = this.selectedMode();
     await this.post({
       type: "state",
       configured,

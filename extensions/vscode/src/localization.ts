@@ -109,6 +109,7 @@ const en = {
   conversationTitlePlaceholder: "Conversation title",
   sessionsTitle: "Conversations",
   untitled: "Untitled",
+  messageCount: "messages",
   askHint: "No file access — plain Q&A about what you paste",
   agentHint:
     "Model reads / edits files on its own judgement; writes and commands need your approval",
@@ -224,6 +225,7 @@ const zh: typeof en = {
   conversationTitlePlaceholder: "会话标题",
   sessionsTitle: "会话",
   untitled: "未命名",
+  messageCount: "条",
   askHint: "不读文件——只对你粘贴的内容做问答",
   agentHint: "模型自行决定是否读/改文件；写入和命令需要你审批",
 };

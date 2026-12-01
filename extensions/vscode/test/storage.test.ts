@@ -218,7 +218,41 @@ describe("ConversationStore", () => {
     expect(store.active()).toBeDefined();
   });
 
-  it("migrates the legacy single conversation on first load", () => {
+  it("writes a reply into the conversation the run started in, not the active one", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    await store.append(message(1));
+    const first = store.active()!;
+    await store.create("agent", "p-deep");
+    await store.append({ ...message(2), role: "assistant" }, { sessionId: first.id });
+    expect(store.get(first.id)?.messages).toHaveLength(2);
+    expect(store.active()?.messages).toHaveLength(0);
+  });
+
+  it("remembers the mode per conversation and applies it when switching back", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    await store.create("ask");
+    await store.setMode("agent");
+    expect(store.active()?.mode).toBe("agent");
+    const agentId = store.active()!.id;
+    await store.create("ask");
+    await store.setMode("ask");
+    await store.select(agentId);
+    expect(store.active()?.mode).toBe("agent");
+  });
+
+  it("evicts the conversation touched longest ago when the cap is hit", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    for (let index = 0; index < MAX_SESSIONS; index += 1) await store.create();
+    const oldest = store.list().at(-1)!;
+    await store.create();
+    expect(store.list()).toHaveLength(MAX_SESSIONS);
+    expect(store.get(oldest.id)).toBeUndefined();
+  });
+
+  it("migrates the legacy single conversation on first load", async () => {
     const fixture = contextFixture();
     fixture.workspace.set("evir.conversation.messages", [
       { id: "u1", role: "user", content: "legacy question", createdAt: 1 },
@@ -228,6 +262,7 @@ describe("ConversationStore", () => {
     expect(store.list()).toHaveLength(1);
     expect(store.active()?.title).toBe("legacy question");
     expect(store.active()?.messages).toHaveLength(2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fixture.workspace.has("evir.conversation.messages")).toBe(false);
   });
 });

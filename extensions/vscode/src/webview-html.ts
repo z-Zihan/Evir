@@ -348,8 +348,9 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       const list = byId("sessions-list");
       list.replaceChildren();
       const profileName = (id) => (state.profiles.find((p) => p.id === id) || {}).name || "";
+      if (list.querySelector("input")) return; // keep an in-progress rename intact
       for (const session of state.sessions) {
-        const row = document.createElement("div"); row.className = "session-row" + (session.id === state.activeSessionId ? " active" : ""); row.dataset.id = session.id;
+        const row = document.createElement("div"); row.className = "session-row" + (session.id === state.activeSessionId ? " active" : ""); row.dataset.id = session.id; row.tabIndex = 0; row.setAttribute("role", "button");
         const main = document.createElement("div");
         const name = document.createElement("div"); name.className = "name"; name.textContent = session.title || labels.untitled;
         const meta = document.createElement("div"); meta.className = "meta";
@@ -363,7 +364,9 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
         del.addEventListener("click", (event) => { event.stopPropagation(); if (!armed) { armed = true; del.textContent = "?"; setTimeout(() => { armed = false; del.textContent = "×"; }, 2500); return; } post({ type: "delete-session", id: session.id }); });
         actions.append(rename, del);
         row.append(main, actions);
-        row.addEventListener("click", () => { post({ type: "select-session", id: session.id }); byId("sessions-dialog").close(); });
+        const choose = () => { post({ type: "select-session", id: session.id }); byId("sessions-dialog").close(); };
+        row.addEventListener("click", (event) => { if (event.target instanceof HTMLElement && event.target.closest(".actions")) return; choose(); });
+        row.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); } });
         list.append(row);
       }
     }
@@ -371,6 +374,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       const main = row.querySelector("div"); const input = document.createElement("input"); input.value = session.title || ""; input.maxLength = 120;
       main.replaceChildren(input); input.focus(); input.select();
       const commit = () => { const next = input.value.trim(); if (next && next !== session.title) post({ type: "rename-session", id: session.id, title: next }); renderSessions(); };
+      input.addEventListener("click", (event) => event.stopPropagation());
       input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } if (event.key === "Escape") renderSessions(); });
       input.addEventListener("blur", commit);
     }
@@ -385,7 +389,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     }
     function renderSettingsForm() {
       const s = state.settings;
-      byId("setting-default-mode").value = state.mode === "agent" ? "agent" : "ask";
+      byId("setting-default-mode").value = state.settings.defaultMode;
       byId("setting-language").value = s.language;
       byId("setting-send-key").value = s.sendKey;
       byId("setting-max-steps").value = String(s.maxSteps);
@@ -449,8 +453,8 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       if (byId("provider-form").reportValidity()) post({ type: "test-provider", config: currentConfig(false), apiKey: byId("api-key").value });
     });
     byId("reset-profiles").addEventListener("click", () => post({ type: "reset-profiles" }));
-    byId("ask-mode").addEventListener("click", () => { state.mode = "ask"; updateModeAvailability(); post({ type: "update-setting", key: "evir.defaultMode", value: "ask" }); });
-    byId("agent-mode").addEventListener("click", () => { if (!byId("agent-mode").disabled) { state.mode = "agent"; updateModeAvailability(); post({ type: "update-setting", key: "evir.defaultMode", value: "agent" }); } });
+    byId("ask-mode").addEventListener("click", () => { state.mode = "ask"; updateModeAvailability(); post({ type: "set-mode", mode: "ask" }); });
+    byId("agent-mode").addEventListener("click", () => { if (!byId("agent-mode").disabled) { state.mode = "agent"; updateModeAvailability(); post({ type: "set-mode", mode: "agent" }); } });
     byId("send").addEventListener("click", sendPrompt); byId("stop").addEventListener("click", () => post({ type: "stop" }));
     prompt.addEventListener("keydown", (event) => {
       const mod = event.metaKey || event.ctrlKey;

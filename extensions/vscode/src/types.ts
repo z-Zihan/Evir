@@ -104,6 +104,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
     title: z.string().trim().max(120),
   }),
   z.object({ type: z.literal("delete-session"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("set-mode"), mode: z.enum(["ask", "agent"]) }),
 ]);
 
 export type WebviewMessage = z.infer<typeof webviewMessageSchema>;
@@ -136,6 +137,7 @@ export type HostMessage =
         sendKey: "mod+enter" | "enter";
         maxSteps: number;
         showActivity: boolean;
+        defaultMode: ConversationMode;
       };
       loadError?: string | undefined;
     }
