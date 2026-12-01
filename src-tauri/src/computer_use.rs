@@ -20,8 +20,16 @@
 //! v2 adds scroll / double click / right click / drag. Their validation and
 //! argv construction live in `computer_pointer` (pure, unit-tested); the
 //! commands below only wire them to `osascript`.
+//!
+//! v3 adds region capture and display selection to the screenshot; their
+//! validation, display enumeration parsing and `screencapture` argv live in
+//! `computer_screen` (pure, unit-tested).
 
 use crate::computer_pointer::{perform, Point, PointerAction};
+use crate::computer_screen::{Region, ScreenshotRequest};
+
+#[cfg(target_os = "macos")]
+use crate::computer_screen::plan_capture;
 
 #[cfg(target_os = "macos")]
 use tauri::Manager;
@@ -121,22 +129,27 @@ fn normalize_modifier(name: &str) -> Result<&'static str, String> {
     }
 }
 
+/// v3: optional `region` (points, relative to the display) and `display`
+/// (ID or "main"); with neither it is the v1 full main-screen capture.
 #[tauri::command]
 pub async fn computer_screenshot(
     app: tauri::AppHandle,
+    region: Option<Region>,
+    display: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    let request = ScreenshotRequest::new(region, display.as_ref())?;
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
+        let _ = (app, request);
         unsupported()
     }
     #[cfg(target_os = "macos")]
     {
         let dir = screenshot_dir(&app)?;
         let path = dir.join(format!("{}.png", chrono_millis()));
+        let plan = plan_capture(&request, &path.display().to_string(), run_pointer_script)?;
         let status = std::process::Command::new("/usr/sbin/screencapture")
-            .args(["-x", "-t", "png"])
-            .arg(&path)
+            .args(&plan.args)
             .status()
             .map_err(|error| format!("failed to start screencapture: {error}"))?;
         if !status.success() {
@@ -147,12 +160,16 @@ pub async fn computer_screenshot(
         }
         let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
         let (width, height) = png_dimensions(&bytes)?;
-        tool_result(json!({
+        let mut result = json!({
             "path": path.display().to_string(),
             "width": width,
             "height": height,
             "bytes": bytes.len(),
-        }))
+        });
+        if let Some(fields) = result.as_object_mut() {
+            fields.extend(plan.summary());
+        }
+        tool_result(result)
     }
 }
 
@@ -245,7 +262,8 @@ pub async fn computer_frontmost_app() -> Result<serde_json::Value, String> {
     }
 }
 
-/// Runner for the v2 pointer actions. `perform` never calls it off macOS.
+/// Runner for the v2 pointer actions and v3 display enumeration. `perform`
+/// and `plan_capture` never call it off macOS.
 fn run_pointer_script(args: &[String]) -> Result<String, String> {
     #[cfg(not(target_os = "macos"))]
     {
