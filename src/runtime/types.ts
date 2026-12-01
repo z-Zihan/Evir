@@ -34,6 +34,12 @@ export interface EvirRuntime {
   target: RuntimeTarget;
   capabilities: ReadonlySet<Capability>;
   has(capability: Capability): boolean;
+  /**
+   * Evaluation / test harnesses only: approves every tool call that would
+   * otherwise stop for an approval (including L4). Never set on a user-facing
+   * runtime — the product must keep its approval gate.
+   */
+  autoApproveTools?: boolean;
   getWorkspaceRoot?: () => string | null;
   selectWorkspaceDirectory?: () => Promise<string | null>;
   saveTextFile?: (contents: string, suggestedName: string) => Promise<string | null>;

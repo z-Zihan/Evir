@@ -301,11 +301,16 @@ const checkpoint = component("checkpoint", parseEmptyConfig, () =>
 const verification = component("verification", parseEmptyConfig, () =>
   passthrough("verification", (event, next) => {
     if (event.type !== "completion") return next(event);
+    // Keep the full evidence list for display, decide on what ran after the last change.
     const verificationEvidence = taskResolver.collectEvidence(event.toolResults);
     return next({
       ...event,
       verificationEvidence,
-      resolution: taskResolver.resolveTask(verificationEvidence, event.modelClaimsComplete),
+      resolution: taskResolver.resolveTask(
+        taskResolver.completionEvidence(event.toolResults),
+        event.modelClaimsComplete,
+        verificationEvidence,
+      ),
     });
   }),
 );

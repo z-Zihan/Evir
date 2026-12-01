@@ -12,6 +12,12 @@ export interface AgentResult {
   content: string;
   stopped: boolean;
   error?: string;
+  /**
+   * Tool calls that were denied or failed and never followed by a successful
+   * call of the same tool (P0-4). A run that ends with "Done" while a write
+   * was refused must not be reported as a clean completion.
+   */
+  unresolvedFailures?: string[];
 }
 
 /** VS-1 activity timeline events (tool / risk / approval / verification). */
@@ -67,6 +73,7 @@ export class AgentRunner {
     let visible = "";
     let changedWorkspace = false;
     let successfulCommands = 0;
+    const unresolved = new Map<string, string>();
 
     const maxSteps = Math.min(50, Math.max(1, options.maxSteps ?? 10));
     for (let iteration = 0; iteration < maxSteps; iteration += 1) {
@@ -94,8 +101,20 @@ export class AgentRunner {
         );
         const completed = joinVisible(visible, verification);
         if (verification) options.onEvent?.({ kind: "verification", summary: verification });
-        options.onDelta(completed);
-        return { content: completed, stopped: false };
+        const unresolvedFailures = [...unresolved.values()];
+        const caveat =
+          unresolvedFailures.length > 0
+            ? joinVisible(
+                completed,
+                `\n\nNot finished: ${unresolvedFailures.join("; ")}. The task is incomplete until these succeed.`,
+              )
+            : completed;
+        options.onDelta(caveat);
+        return {
+          content: caveat,
+          stopped: false,
+          ...(unresolvedFailures.length ? { unresolvedFailures } : {}),
+        };
       }
 
       messages.push({
@@ -135,6 +154,10 @@ export class AgentRunner {
         );
         if (result.changed) changedWorkspace = true;
         if (result.commandSucceeded) successfulCommands += 1;
+        // Only a successful retry of the same call resolves its failure; writing b.ts
+        // does not make a failed write to a.ts go away.
+        if (result.failure) unresolved.set(loopKey, result.failure);
+        else unresolved.delete(loopKey);
         messages.push({
           role: "tool",
           content: result.content,
@@ -157,18 +180,18 @@ export class AgentRunner {
     signal: AbortSignal,
     requestApproval: (request: ApprovalRequest) => Promise<boolean>,
     onEvent?: (event: AgentActivityEvent) => void,
-  ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean }> {
+  ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean; failure?: string }> {
     const tool = tools.find((candidate) => candidate.name === name);
     if (!tool) {
       onEvent?.({ kind: "tool-failed", tool: name, reason: "unknown tool" });
-      return result(`Unknown tool: ${name}`);
+      return failure(`Unknown tool: ${name}`, name, "unknown tool");
     }
     let args: unknown;
     try {
       args = JSON.parse(rawArguments) as unknown;
     } catch {
       onEvent?.({ kind: "tool-failed", tool: name, reason: "invalid JSON arguments" });
-      return result("Tool arguments must be valid JSON.");
+      return failure("Tool arguments must be valid JSON.", name, "invalid JSON arguments");
     }
     if (tool.risk !== "read") {
       onEvent?.({ kind: "approval-waiting", tool: tool.name, risk: tool.risk });
@@ -178,7 +201,7 @@ export class AgentRunner {
         risk: tool.risk,
       });
       onEvent?.({ kind: "approval-resolved", tool: tool.name, approved });
-      if (!approved) return result("User denied this tool call.");
+      if (!approved) return failure("User denied this tool call.", name, "denied by user");
     }
     try {
       const content = await tool.execute(args, signal);
@@ -191,7 +214,7 @@ export class AgentRunner {
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Tool execution failed.";
       onEvent?.({ kind: "tool-failed", tool: tool.name, reason });
-      return result(reason);
+      return failure(reason, name, reason);
     }
   }
 
@@ -266,6 +289,6 @@ function joinVisible(existing: string, addition: string): string {
   return existing ? `${existing}\n\n${addition}` : addition;
 }
 
-function result(content: string) {
-  return { content, changed: false, commandSucceeded: false };
+function failure(content: string, tool: string, reason: string) {
+  return { content, changed: false, commandSucceeded: false, failure: `${tool} (${reason})` };
 }

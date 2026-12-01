@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { AgentRunner, type ApprovalRequest } from "./agent-runner";
+import { AgentRunner, type AgentResult, type ApprovalRequest } from "./agent-runner";
 import { ChangeTracker } from "./change-tracker";
 import { ConversationStore } from "./conversation-store";
 import { resolveLanguage, setLanguageResolver, strings } from "./localization";
@@ -577,12 +577,17 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               onDelta,
               this.modelOptions(credentials.config),
             );
+      // Tool calls that were denied/failed and never succeeded make the run
+      // incomplete even though the model produced a final answer (P0-4).
+      const unresolved: string[] = (result as AgentResult).unresolvedFailures ?? [];
       const status =
         controller.signal.aborted || result.stopped
           ? "stopped"
           : result.error
             ? "error"
-            : "complete";
+            : unresolved.length
+              ? "incomplete"
+              : "complete";
       const finalContent = result.content || (result.error ? `Error: ${result.error}` : "");
       await this.post({ type: "stream-delta", messageId: assistantId, content: finalContent });
       await this.conversationStore.append(
@@ -601,6 +606,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         ...(runSessionId ? { sessionId: runSessionId } : {}),
       });
       if (result.error && !controller.signal.aborted) await this.notice("error", result.error);
+      if (unresolved.length && !controller.signal.aborted) {
+        await this.notice(
+          "warning",
+          text.incompleteRun.replace("{tools}", [...new Set(unresolved)].join(", ")),
+        );
+      }
       if (controller.signal.aborted) await this.notice("info", text.stopped);
     } catch (error) {
       const stopped = controller.signal.aborted;

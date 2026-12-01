@@ -298,6 +298,7 @@ describe("built-in Harness middleware components", () => {
           toolCallId: "call-1",
           toolName: "run_command",
           success: true,
+          exitCode: 0, // run_command always reports the real exit code
           output: "tests passed",
         },
       ],

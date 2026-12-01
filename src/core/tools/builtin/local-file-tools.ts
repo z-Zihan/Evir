@@ -4,6 +4,7 @@ import type { EvirRuntime } from "../../../runtime/types";
 import { redactLogValue } from "../../logging/redaction";
 import { logger } from "../../logging/logger";
 import { TOOL_NOT_AVAILABLE } from "../tool-executor";
+import { commandRiskLevel, describeCommandRisk } from "../../security/command-risk";
 
 export const PATH_BLOCKED = "path_blocked";
 
@@ -697,9 +698,27 @@ export const LOCAL_FILE_TOOLS: readonly ToolDefinition[] = [
     id: "run_command",
     name: "run_command",
     description:
-      "Execute a program with arguments in the workspace directory. Uses argument array (no shell interpolation).",
+      "Execute a program with arguments in the workspace directory. Uses argument array (no shell interpolation). Publishing, privilege escalation, remote access and inline interpreter code always require explicit approval.",
     source: "evir-local",
     riskLevel: "L3",
+    // P0-1: the workspace profile auto-approves L3 by cwd alone; resolve publishing /
+    // sudo / remote / inline-code calls to L4 so they always stop for approval.
+    resolveRiskLevel: commandRiskLevel,
+    approval: {
+      target: "a program in the workspace",
+      impact: "local-process-access",
+      reversible: false,
+    },
+    resolveApproval: (args) => {
+      const program = typeof args.program === "string" ? args.program : "";
+      const argv = Array.isArray(args.args) ? args.args.map(String) : [];
+      const high = commandRiskLevel(args) === "L4";
+      return {
+        target: `${[program, ...argv].join(" ")}${high ? ` — ${describeCommandRisk(args)}` : ""}`,
+        impact: "local-process-access",
+        reversible: false,
+      };
+    },
     requiredCapability: "terminal",
     schema: {
       type: "object",

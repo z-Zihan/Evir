@@ -86,7 +86,108 @@ describe("AgentRunner", () => {
     expect(test.requestApproval).toHaveBeenCalledOnce();
     expect(test.execute).not.toHaveBeenCalled();
     expect(JSON.stringify(test.receivedMessages[1])).toContain("User denied this tool call");
-    expect(result.content).toBe("Done");
+    // P0-4: a refused write followed by "Done" is NOT a clean completion.
+    expect(result.content).toContain("Done");
+    expect(result.content).toContain("Not finished: write_file (denied by user)");
+    expect(result.unresolvedFailures).toEqual(["write_file (denied by user)"]);
+  });
+
+  it("a later successful call of the same tool resolves an earlier failure", async () => {
+    const test = fixture(true);
+    let attempt = 0;
+    test.execute.mockImplementation(() => {
+      attempt += 1;
+      return attempt === 1 ? Promise.reject(new Error("disk full")) : Promise.resolve("Wrote file");
+    });
+    const stream = (test.runner as unknown as { provider: { stream: ProviderClient["stream"] } })
+      .provider.stream;
+    const turns = [
+      turn({
+        toolCalls: [
+          {
+            id: "c1",
+            name: "write_file",
+            arguments: JSON.stringify({ path: "a.ts", content: "1" }),
+          },
+        ],
+      }),
+      turn({
+        toolCalls: [
+          {
+            id: "c2",
+            name: "write_file",
+            // same arguments as the failed call: a retry, not a different write
+            arguments: JSON.stringify({ path: "a.ts", content: "1" }),
+          },
+        ],
+      }),
+      turn({ content: "Done" }),
+    ];
+    vi.mocked(stream).mockImplementation(() => {
+      const next = turns.shift() ?? turn({ content: "Done" });
+      return Promise.resolve(next);
+    });
+    const result = await test.runner.run({
+      config,
+      apiKey: "key",
+      history: [{ role: "user", content: "fix it" }],
+      workspaceNames: ["project"],
+      signal: new AbortController().signal,
+      onDelta: () => undefined,
+      requestApproval: test.requestApproval,
+    });
+    expect(result.content).toContain("Done");
+    expect(result.content).not.toContain("Not finished");
+    expect(result.unresolvedFailures).toBeUndefined();
+  });
+
+  it("a successful write to a different file does not resolve an earlier failure", async () => {
+    const test = fixture(true);
+    let attempt = 0;
+    test.execute.mockImplementation(() => {
+      attempt += 1;
+      return attempt === 1 ? Promise.reject(new Error("EACCES")) : Promise.resolve("Wrote b.ts");
+    });
+    const stream = (test.runner as unknown as { provider: { stream: ProviderClient["stream"] } })
+      .provider.stream;
+    const turns = [
+      turn({
+        toolCalls: [{ id: "c1", name: "write_file", arguments: JSON.stringify({ path: "a.ts" }) }],
+      }),
+      turn({
+        toolCalls: [{ id: "c2", name: "write_file", arguments: JSON.stringify({ path: "b.ts" }) }],
+      }),
+      turn({ content: "Done" }),
+    ];
+    vi.mocked(stream).mockImplementation(() =>
+      Promise.resolve(turns.shift() ?? turn({ content: "Done" })),
+    );
+    const result = await test.runner.run({
+      config,
+      apiKey: "key",
+      history: [{ role: "user", content: "fix it" }],
+      workspaceNames: ["project"],
+      signal: new AbortController().signal,
+      onDelta: () => undefined,
+      requestApproval: test.requestApproval,
+    });
+    expect(result.unresolvedFailures).toEqual(["write_file (EACCES)"]);
+  });
+
+  it("a failed tool call leaves the run incomplete", async () => {
+    const test = fixture(true);
+    test.execute.mockRejectedValue(new Error("EACCES: permission denied"));
+    const result = await test.runner.run({
+      config,
+      apiKey: "key",
+      history: [{ role: "user", content: "Change the file" }],
+      workspaceNames: ["project"],
+      signal: new AbortController().signal,
+      onDelta: () => undefined,
+      requestApproval: test.requestApproval,
+    });
+    expect(result.unresolvedFailures).toEqual(["write_file (EACCES: permission denied)"]);
+    expect(result.content).toContain("Not finished");
   });
 
   it("records deterministic evidence after an approved workspace write", async () => {

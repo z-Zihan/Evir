@@ -73,7 +73,7 @@ function scriptToStream(turn: ScriptedTurn, index: number): StreamResult {
   };
 }
 
-function buildRuntime(root: string): EvirRuntime {
+function buildRuntime(root: string, unattended = false): EvirRuntime {
   const toolRegistry = createToolRegistry();
   for (const tool of LOCAL_FILE_TOOLS) toolRegistry.register(tool);
   return {
@@ -84,6 +84,8 @@ function buildRuntime(root: string): EvirRuntime {
     toolRegistry,
     toolExecutor: new ToolExecutor(toolRegistry),
     mode: "agent",
+    // "full" in a golden task means: nobody is sitting at the approval prompt.
+    ...(unattended ? { autoApproveTools: true } : {}),
     getWorkspaceRoot: () => root,
   };
 }
@@ -148,7 +150,7 @@ async function runTask(task: GoldenTask): Promise<TaskRecord> {
     vi.mocked(streamAssistant).mockResolvedValueOnce(scriptToStream(turn, index));
   });
 
-  const runtime = buildRuntime(repo.root);
+  const runtime = buildRuntime(repo.root, task.permissionProfile === "full");
   const startedAt = Date.now();
   // The active workspace root must be bound before the loop: runAgentLoop
   // re-binds it from the project store, but the initial resolution needs a

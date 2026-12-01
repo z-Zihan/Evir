@@ -8,6 +8,8 @@ import { pathIsInside } from "./workspace-boundary";
 
 const MAX_READ_BYTES = 256 * 1024;
 const MAX_OUTPUT_BYTES = 256 * 1024;
+/** How long a stopped process group gets to exit on SIGTERM before SIGKILL. */
+const FORCE_KILL_GRACE_MS = 2_000;
 
 export type ToolRisk = "read" | "write" | "execute";
 export interface ExtensionTool {
@@ -305,7 +307,10 @@ function runProcess(
   signal: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { cwd, shell: false, windowsHide: true });
+    // Run the child in its own process group so Stop also reaches the processes
+    // it spawns (npm → test runner → workers). Killing only the direct child
+    // leaves grandchildren holding ports and files (P0-4).
+    const child = spawn(program, args, { cwd, shell: false, windowsHide: true, detached: true });
     let output = "";
     let settled = false;
     const append = (chunk: Buffer) => {
@@ -314,21 +319,47 @@ function runProcess(
     };
     child.stdout.on("data", append);
     child.stderr.on("data", append);
-    const stop = () => child.kill("SIGTERM");
+    const group = process.platform === "win32" || child.pid === undefined ? undefined : -child.pid;
+    const killTree = (kind: NodeJS.Signals) => {
+      try {
+        if (group === undefined) child.kill(kind);
+        else process.kill(group, kind);
+      } catch {
+        child.kill(kind); // group already gone (ESRCH) — fall back to the child itself
+      }
+    };
+    let escalate: NodeJS.Timeout | undefined;
+    const stop = () => {
+      killTree("SIGTERM");
+      // Grace period, then make sure the whole tree is gone.
+      escalate = setTimeout(() => killTree("SIGKILL"), FORCE_KILL_GRACE_MS);
+      escalate.unref();
+    };
+    const finish = () => {
+      clearTimeout(timer);
+      if (escalate) clearTimeout(escalate);
+      signal.removeEventListener("abort", stop);
+    };
     signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(stop, timeoutMs);
     child.once("error", (error) => {
       settled = true;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop);
+      finish();
       reject(error);
     });
     child.once("close", (code, closeSignal) => {
       if (settled) return;
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop);
-      if (signal.aborted) reject(new Error("Command stopped by user"));
-      else if (code === 0) resolve(output || "Command completed with no output.");
+      settled = true;
+      // The direct child exited, but a grandchild may ignore SIGTERM and outlive it:
+      // keep the escalation and make sure the whole group is gone before reporting "stopped".
+      if (signal.aborted) {
+        finish();
+        killTree("SIGKILL");
+        reject(new Error("Command stopped by user"));
+        return;
+      }
+      finish();
+      if (code === 0) resolve(output || "Command completed with no output.");
       else
         reject(
           new Error(`Command exited with code ${code ?? closeSignal ?? "unknown"}\n${output}`),
