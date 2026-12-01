@@ -4,6 +4,8 @@
 
 - **Conversations**: multiple conversations side by side with a history list — new / switch / rename / delete from the session bar under the toolbar or **Evir: History**; each conversation remembers its mode and model profile; the previous one is kept instead of being cleared. Legacy single conversation migrates automatically.
 - **Agent is the default mode**: the model decides when to read or edit files (writes and commands still need approval); it falls back to Ask with a visible reason when the workspace is not trusted/local or the model is not tool-capable. Ask stays available as the explicit no-file-access mode; both buttons explain themselves on hover.
+- **Project-access consent**: the first Agent message in a workspace asks once whether the model may read that folder and send content to the configured endpoint (asked again when the endpoint changes). Declining keeps Ask; nothing is read or sent until you allow it.
+- **Conversations are isolated while streaming**: switching or starting a conversation during a run no longer mixes messages, history, or model profiles between them; a late reply for a deleted conversation is discarded; two views cannot start parallel runs.
 - Commands: **Evir: History**, **Evir: Rename Conversation**, **Evir: Delete Conversation**.
 
 ## 0.2.0

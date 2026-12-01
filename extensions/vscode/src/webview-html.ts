@@ -366,7 +366,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
         row.append(main, actions);
         const choose = () => { post({ type: "select-session", id: session.id }); byId("sessions-dialog").close(); };
         row.addEventListener("click", (event) => { if (event.target instanceof HTMLElement && event.target.closest(".actions")) return; choose(); });
-        row.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); } });
+        row.addEventListener("keydown", (event) => { if (event.target !== row) return; if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); } });
         list.append(row);
       }
     }
@@ -479,6 +479,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     byId("fb-token-clear").addEventListener("click", () => post({ type: "feedback-token", token: "" }));
     window.addEventListener("message", ({ data }) => {
       if (data.type === "state") { Object.assign(state, data); renderState(); }
+      if ("sessionId" in data && data.sessionId && data.sessionId !== state.activeSessionId) return; // a run in another conversation
       if (data.type === "stream-start") { state.running = true; state.messages.push({ id: data.messageId, role: "assistant", content: "", createdAt: Date.now() }); byId("activity").replaceChildren(); byId("activity").hidden = true; renderState(); }
       if (data.type === "stream-delta") { const message = state.messages.find((item) => item.id === data.messageId); if (message) message.content = data.content; renderMessages(); }
       if (data.type === "stream-end") { state.running = false; renderState(); }

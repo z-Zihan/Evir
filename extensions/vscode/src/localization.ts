@@ -110,6 +110,11 @@ const en = {
   sessionsTitle: "Conversations",
   untitled: "Untitled",
   messageCount: "messages",
+  agentConsentAllow: "Allow project access",
+  agentConsent:
+    'Agent mode lets the model read files in "{folder}" and send them to {host}. Writes and commands still need your approval each time. Continue?',
+  agentConsentDeclined:
+    "Agent mode not enabled — staying in Ask. Send a message in Agent mode any time to allow project access.",
   askHint: "No file access — plain Q&A about what you paste",
   agentHint:
     "Model reads / edits files on its own judgement; writes and commands need your approval",
@@ -226,6 +231,11 @@ const zh: typeof en = {
   sessionsTitle: "会话",
   untitled: "未命名",
   messageCount: "条",
+  agentConsentAllow: "允许访问项目",
+  agentConsent:
+    'Agent 模式会让模型读取 "{folder}" 中的文件并发送到 {host}。写入和命令每次仍需你审批。是否继续？',
+  agentConsentDeclined:
+    "未启用 Agent 模式，保持在问答模式。随时切到 Agent 发一条消息即可再次授权。",
   askHint: "不读文件——只对你粘贴的内容做问答",
   agentHint: "模型自行决定是否读/改文件；写入和命令需要你审批",
 };

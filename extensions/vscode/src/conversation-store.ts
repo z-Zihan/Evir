@@ -121,8 +121,7 @@ export class ConversationStore {
 
   /** Sets the mode of the active conversation (the toolbar toggle is per conversation). */
   async setMode(mode: ConversationMode): Promise<void> {
-    const session = this.active();
-    if (!session) return;
+    const session = this.active() ?? (await this.create(mode));
     session.mode = mode;
     await this.persist();
   }
@@ -152,8 +151,10 @@ export class ConversationStore {
     message: ConversationMessage,
     meta?: { mode?: ConversationMode; profileId?: string; sessionId?: string },
   ): Promise<Session | undefined> {
-    const session = meta?.sessionId ? this.get(meta.sessionId) : this.active();
-    const target = session ?? (await this.create(meta?.mode, meta?.profileId));
+    const explicit = meta?.sessionId ? this.get(meta.sessionId) : undefined;
+    // A reply for a conversation that was deleted meanwhile is dropped, never re-created.
+    if (meta?.sessionId && !explicit) return undefined;
+    const target = explicit ?? this.active() ?? (await this.create(meta?.mode, meta?.profileId));
     target.messages = [...target.messages, message].slice(-MAX_MESSAGES);
     target.updatedAt = Date.now();
     if (!target.title && message.role === "user") target.title = titleFrom([message]);

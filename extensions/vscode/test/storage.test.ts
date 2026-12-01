@@ -252,6 +252,31 @@ describe("ConversationStore", () => {
     expect(store.get(oldest.id)).toBeUndefined();
   });
 
+  it("drops a late reply for a conversation that was deleted instead of re-creating it", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    await store.append(message(1));
+    const first = store.active()!;
+    await store.create("ask");
+    const activeBefore = store.active()!.id;
+    await store.delete(first.id);
+    const result = await store.append(
+      { ...message(2), role: "assistant" },
+      { sessionId: first.id },
+    );
+    expect(result).toBeUndefined();
+    expect(store.get(first.id)).toBeUndefined();
+    expect(store.active()?.id).toBe(activeBefore);
+    expect(store.list()).toHaveLength(1);
+  });
+
+  it("lets Ask stick on a fresh install with no conversations yet", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    await store.setMode("ask");
+    expect(store.active()?.mode).toBe("ask");
+  });
+
   it("migrates the legacy single conversation on first load", async () => {
     const fixture = contextFixture();
     fixture.workspace.set("evir.conversation.messages", [

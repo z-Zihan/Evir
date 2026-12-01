@@ -171,6 +171,29 @@ try {
     .filter({ hasText: "QA session" })
     .waitFor({ state: "visible", timeout: 5000 });
 
+  // A run in another conversation must not inject messages into the one being viewed.
+  await contentFrame.locator("html").evaluate(() => {
+    const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
+    send({ type: "stream-start", messageId: "foreign-1", sessionId: "not-the-active-one" });
+    send({
+      type: "stream-delta",
+      messageId: "foreign-1",
+      content: "leaked",
+      sessionId: "not-the-active-one",
+    });
+    send({
+      type: "stream-end",
+      messageId: "foreign-1",
+      status: "complete",
+      sessionId: "not-the-active-one",
+    });
+  });
+  await page.waitForTimeout(300);
+  if ((await contentFrame.locator("#messages").textContent()).includes("leaked"))
+    throw new Error("A stream from another conversation leaked into the active view");
+  if ((await contentFrame.locator("#send").isEnabled()) !== true)
+    throw new Error("A foreign stream-end must not leave the composer locked");
+
   // Mode toggle is per conversation and sticks after switching (no bounce back).
   await contentFrame.locator("#ask-mode").click();
   await contentFrame
@@ -281,6 +304,10 @@ try {
     send({
       type: "state",
       mode: "agent",
+      activeSessionId: "s-shots",
+      sessions: [
+        { id: "s-shots", title: "Command reference", updatedAt: Date.now(), mode: "agent" },
+      ],
       messages: [
         {
           id: "u1",
@@ -290,12 +317,13 @@ try {
         },
       ],
     });
-    send({ type: "stream-start", messageId: "a1" });
+    send({ type: "stream-start", messageId: "a1", sessionId: "s-shots" });
     send({ type: "activity", event: "tool-completed", seq: 1, tool: "search_files", risk: "read" });
     send({ type: "activity", event: "tool-completed", seq: 2, tool: "read_file", risk: "read" });
     send({
       type: "stream-delta",
       messageId: "a1",
+      sessionId: "s-shots",
       content:
         "Commands are declared in `package.json` under `contributes.commands` and activated from `src/extension.ts`.\n\n" +
         "- `evir.open` — opens the Evir view\n" +
@@ -305,7 +333,7 @@ try {
         "- `evir.showLastDiff` / `evir.revertLastChange` — inspect or roll back the last file write\n\n" +
         "I'll add this list to the README now — you'll get an approval prompt before anything is written.",
     });
-    send({ type: "stream-end" });
+    send({ type: "stream-end", sessionId: "s-shots" });
     send({
       type: "approval",
       requestId: "00000000-0000-4000-8000-000000000001",

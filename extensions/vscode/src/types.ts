@@ -141,9 +141,14 @@ export type HostMessage =
       };
       loadError?: string | undefined;
     }
-  | { type: "stream-start"; messageId: string }
-  | { type: "stream-delta"; messageId: string; content: string }
-  | { type: "stream-end"; messageId: string; status: "complete" | "stopped" | "error" }
+  | { type: "stream-start"; messageId: string; sessionId?: string | undefined }
+  | { type: "stream-delta"; messageId: string; content: string; sessionId?: string | undefined }
+  | {
+      type: "stream-end";
+      messageId: string;
+      status: "complete" | "stopped" | "error";
+      sessionId?: string | undefined;
+    }
   | {
       /** VS-1 activity timeline row (tool / risk / approval / verification). */
       type: "activity";
