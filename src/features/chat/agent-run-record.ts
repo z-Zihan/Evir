@@ -132,7 +132,12 @@ export async function buildAgentRunRecord(
     lastTurn?.stream.status === "complete" &&
     !lastTurn.stream.toolCalls?.length;
   let verificationEvidence = taskResolver.collectEvidence(toolResults);
-  let resolution = taskResolver.resolveTask(verificationEvidence, modelClaimsComplete);
+  // Decide on checks that ran after the final edit; earlier ones prove nothing about the result.
+  let resolution = taskResolver.resolveTask(
+    taskResolver.completionEvidence(toolResults),
+    modelClaimsComplete,
+    verificationEvidence,
+  );
   if (runtime?.harnessMiddlewareRegistry) {
     const completion = await runtime.harnessMiddlewareRegistry.dispatch({
       type: "completion",
@@ -290,8 +295,10 @@ export function applyAutomaticVerification(
     summary: `automatic: ${verification.command}: ${verification.status}${verification.exitCode === null ? "" : ` (exit ${verification.exitCode})`}`,
     timestamp: Date.now(),
   };
+  // The automatic check runs after the whole run, so it is the trailing check;
+  // earlier failures in the record must not veto it (same window as completionEvidence).
   const verificationEvidence = [...record.verificationEvidence, evidence];
-  const resolution = taskResolver.resolveTask(verificationEvidence, true);
+  const resolution = taskResolver.resolveTask([evidence], true);
   return {
     ...record,
     verificationEvidence,

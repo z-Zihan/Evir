@@ -146,7 +146,7 @@ export type HostMessage =
   | {
       type: "stream-end";
       messageId: string;
-      status: "complete" | "stopped" | "error";
+      status: "complete" | "stopped" | "error" | "incomplete";
       sessionId?: string | undefined;
     }
   | {

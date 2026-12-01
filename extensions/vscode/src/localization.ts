@@ -110,6 +110,7 @@ const en = {
   sessionsTitle: "Conversations",
   untitled: "Untitled",
   messageCount: "messages",
+  incompleteRun: "Not finished — tool calls failed or were denied and never succeeded: {tools}",
   agentConsentAllow: "Allow project access",
   agentConsent:
     'Agent mode lets the model read files in "{folder}" and send them to {host}. Writes and commands still need your approval each time. Continue?',
@@ -231,6 +232,7 @@ const zh: typeof en = {
   sessionsTitle: "会话",
   untitled: "未命名",
   messageCount: "条",
+  incompleteRun: "未完成——有工具调用失败或被拒绝且之后没有成功：{tools}",
   agentConsentAllow: "允许访问项目",
   agentConsent:
     'Agent 模式会让模型读取 "{folder}" 中的文件并发送到 {host}。写入和命令每次仍需你审批。是否继续？',

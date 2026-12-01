@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- **Stops the whole process tree.** Stopping a command now signals its process group and escalates to SIGKILL after a 2-second grace period, so test runners and dev servers the command spawned do not keep running (ports stay free, files are released).
+- **A refused or failed tool call is never a clean finish.** When a write is denied or a command fails and the model still says "done", the run ends as *incomplete* with the failed call named; only a successful retry of the same call clears it.
+- **Rollback snapshots are per workspace and verified.** Each workspace keeps its own copy of the pre-change file and the record carries its hash; a revert refuses to write a snapshot that is missing, belongs to another workspace, or comes from an older version without a verified copy (the diff stays available).
+
 ## 0.3.0
 
 - **Conversations**: multiple conversations side by side with a history list — new / switch / rename / delete from the session bar under the toolbar or **Evir: History**; each conversation remembers its mode and model profile; the previous one is kept instead of being cleared. Legacy single conversation migrates automatically.

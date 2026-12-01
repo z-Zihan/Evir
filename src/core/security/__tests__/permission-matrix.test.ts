@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { ToolExecutor } from "../../tools/tool-executor";
 import { createToolRegistry } from "../../tools/tool-registry-impl";
+import { BACKGROUND_TASK_TOOLS } from "../../tools/builtin/background-task-tools";
 import { LOCAL_FILE_TOOLS } from "../../tools/builtin/local-file-tools";
 import {
   candidatePathFromArgs,
@@ -30,6 +31,7 @@ const CONTEXTS: Record<"ask" | "workspace" | "full", PermissionContext> = {
 function executorWithRegistry() {
   const registry = createToolRegistry();
   for (const tool of LOCAL_FILE_TOOLS) registry.register(tool);
+  for (const tool of BACKGROUND_TASK_TOOLS) registry.register(tool);
   return { registry, executor: new ToolExecutor(registry) };
 }
 
@@ -40,8 +42,9 @@ function runtimeFor(profile: keyof typeof CONTEXTS, root = WORKSPACE) {
     executor,
     runtime: {
       target: "desktop" as const,
-      capabilities: new Set(["chat", "filesystem", "terminal", "git"]),
-      has: (capability: string) => ["chat", "filesystem", "terminal", "git"].includes(capability),
+      capabilities: new Set(["chat", "filesystem", "terminal", "git", "backgroundTasks"]),
+      has: (capability: string) =>
+        ["chat", "filesystem", "terminal", "git", "backgroundTasks"].includes(capability),
       mode: "agent" as const,
       permissionContext: CONTEXTS[profile],
       toolRegistry: registry,
@@ -93,6 +96,69 @@ describe("permission matrix — profile × operation (§41)", () => {
       tool: "run_command",
       args: { cwd: ".", program: "node", args: ["--test"] },
       expectations: { ask: "approval", workspace: "auto", full: "auto" },
+    },
+    // P0-1: the general command entry must not bypass L4 — under every profile,
+    // even Full, publishing / escalation / remote / inline code stop for approval.
+    {
+      operation: "npm publish inside workspace",
+      tool: "run_command",
+      args: { cwd: ".", program: "npm", args: ["publish"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    {
+      operation: "npm run release inside workspace",
+      tool: "run_command",
+      args: { cwd: ".", program: "pnpm", args: ["run", "release"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    {
+      operation: "sudo inside workspace",
+      tool: "run_command",
+      args: { cwd: ".", program: "sudo", args: ["npm", "install"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    {
+      operation: "inline interpreter code inside workspace",
+      tool: "run_command",
+      args: { cwd: ".", program: "sh", args: ["-c", "rm -rf /"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    {
+      operation: "git push inside workspace",
+      tool: "run_command",
+      args: { cwd: ".", program: "git", args: ["push", "--force"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    {
+      operation: "remote access (curl) inside workspace",
+      tool: "run_command",
+      args: { cwd: ".", program: "curl", args: ["https://example.com"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    {
+      operation: "remote code execution (npx) inside workspace",
+      tool: "run_command",
+      args: { cwd: ".", program: "npx", args: ["some-tool"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    // Same classifier on the background entry: a background publish is still a publish.
+    {
+      operation: "ordinary background command inside workspace",
+      tool: "background_task_start",
+      args: { cwd: ".", program: "npm", args: ["run", "build"] },
+      expectations: { ask: "approval", workspace: "auto", full: "auto" },
+    },
+    {
+      operation: "background npm publish inside workspace",
+      tool: "background_task_start",
+      args: { cwd: ".", program: "npm", args: ["publish"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
+    },
+    {
+      operation: "background sudo inside workspace",
+      tool: "background_task_start",
+      args: { cwd: ".", program: "sudo", args: ["ls"] },
+      expectations: { ask: "approval", workspace: "approval", full: "approval" },
     },
   ];
 

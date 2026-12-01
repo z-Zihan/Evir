@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { commandRiskLevel, describeCommandRisk } from "../../security/command-risk";
 import type {
   ToolApprovalDetails,
   ToolCallContext,
@@ -224,8 +225,9 @@ function startApproval(args: Record<string, unknown>): ToolApprovalDetails {
     ? formatDuration(parsed.data.timeout_ms)
     : `invalid (${textOf(args.timeout_ms)})`;
   const commandLine = [program, ...argv].map(quoteArg).join(" ");
+  const high = commandRiskLevel(args) === "L4";
   return {
-    target: `${commandLine} · cwd: ${cwd} · max run time: ${timeout}`,
+    target: `${commandLine} · cwd: ${cwd} · max run time: ${timeout}${high ? ` — ${describeCommandRisk(args)}` : ""}`,
     impact: "local-process-access",
     reversible: true,
   };
@@ -425,6 +427,8 @@ export const BACKGROUND_TASK_TOOLS: readonly ToolDefinition[] = [
       "Start a long-running program (test suite, build, watcher) inside the workspace and return immediately with a task_id. The task keeps running across tool calls until it exits, hits timeout_ms, or background_task_stop is called; it is killed when Evir quits and never survives a restart. Stopping the conversation does NOT stop it — tell the user it is still running and how to stop it. Follow it with background_task_wait / status / output. Use run_command for short commands instead. Do not use it to run the App Preview dev server — the user starts that from the Preview panel.",
     source: "evir-local",
     riskLevel: "L3",
+    // Same classifier as run_command: a background `npm publish` is still a publish.
+    resolveRiskLevel: commandRiskLevel,
     requiredCapability: "backgroundTasks",
     approval: {
       target: "background process in the workspace",

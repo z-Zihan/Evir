@@ -19,7 +19,16 @@ function resultWith(toolName?: string, success = true): AgentLoopResult {
         ...(toolName
           ? {
               toolCalls: [{ id: "call-1", toolName, arguments: {} }],
-              toolResults: [{ toolCallId: "call-1", toolName, success, output: "result" }],
+              toolResults: [
+                {
+                  toolCallId: "call-1",
+                  toolName,
+                  success,
+                  output: "result",
+                  // run_command always reports the real exit code (runCommand in local-file-tools).
+                  ...(toolName === "run_command" ? { exitCode: success ? 0 : 1 } : {}),
+                },
+              ],
             }
           : {}),
       },
@@ -109,6 +118,28 @@ describe("Agent run completion evidence", () => {
     expect(passed.resolution.complete).toBe(true);
     expect(failed.status).toBe("failed");
     expect(failed.resolution.complete).toBe(false);
+  });
+
+  it("does not complete on edit + git status alone (P0-2)", async () => {
+    // The realistic weak-evidence run: the model edited a file, looked at git status, said done.
+    const edited = resultWith("write_file");
+    edited.turns[0]!.toolResults!.push({
+      toolCallId: "call-2",
+      toolName: "git_status",
+      success: true,
+      output: " M src/a.ts",
+    });
+    const record = await buildAgentRunRecord(edited, "conversation-1");
+    expect(record.status).toBe("needs_verification");
+    expect(record.resolution.reason).toMatch(/shows a change exists/i);
+  });
+
+  it("does not complete on a command that never started (no exit code)", async () => {
+    const result = resultWith("run_command");
+    const record = result.turns[0]?.toolResults?.[0];
+    if (record) delete record.exitCode;
+    const neverStarted = await buildAgentRunRecord(result, "conversation-1");
+    expect(neverStarted.status).toBe("needs_verification");
   });
 
   it("incorporates automatic workspace verification", async () => {
