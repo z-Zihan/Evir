@@ -1,6 +1,15 @@
 import type { ProviderConfig } from "./types";
 import type { ProviderClient } from "./provider-client";
 import type { PermissionLevel } from "./types";
+import {
+  resolveSubagentType,
+  SUBAGENT_MAX_STEPS,
+  SUBAGENT_TOOL_NAME,
+  subagentInputSchema,
+  subagentReport,
+  subagentSystem,
+  subagentTools,
+} from "./subagent";
 import type { ExtensionTool, ToolRisk, WorkspaceTools } from "./workspace-tools";
 
 export interface ApprovalRequest {
@@ -28,7 +37,9 @@ export type AgentActivityEvent =
   | { kind: "approval-resolved"; tool: string; approved: boolean }
   | { kind: "tool-failed"; tool: string; reason: string }
   | { kind: "tool-completed"; tool: string }
-  | { kind: "verification"; summary: string };
+  | { kind: "verification"; summary: string }
+  | { kind: "subagent-started"; tool: string; label: string }
+  | { kind: "subagent-completed"; tool: string; label: string; approved: boolean };
 
 interface ModelMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -42,33 +53,37 @@ interface ModelMessage {
   name?: string;
 }
 
+export interface AgentRunnerRunOptions {
+  config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">;
+  apiKey: string;
+  history: Array<{ role: "user" | "assistant" | "tool"; content: string }>;
+  workspaceNames: string[];
+  signal: AbortSignal;
+  onDelta: (content: string) => void;
+  requestApproval: (request: ApprovalRequest) => Promise<boolean>;
+  /** ask-each: every write/execute asks. auto-write: file writes are allowed, commands still ask. read-only: writes/commands are refused. */
+  permission?: PermissionLevel | undefined;
+  onEvent?: ((event: AgentActivityEvent) => void) | undefined;
+  maxSteps?: number;
+  modelOptions?: { reasoningEffort?: "low" | "medium" | "high"; temperature?: number } | undefined;
+  /** Sub-agent runtime: its own tool list (never including `agent`) and system instruction. */
+  tools?: ExtensionTool[] | undefined;
+  systemInstruction?: string | undefined;
+}
+
 export class AgentRunner {
   constructor(
     private readonly provider: Pick<ProviderClient, "stream">,
     private readonly workspaceTools: Pick<WorkspaceTools, "list">,
   ) {}
 
-  async run(options: {
-    config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">;
-    apiKey: string;
-    history: Array<{ role: "user" | "assistant" | "tool"; content: string }>;
-    workspaceNames: string[];
-    signal: AbortSignal;
-    onDelta: (content: string) => void;
-    requestApproval: (request: ApprovalRequest) => Promise<boolean>;
-    /** ask-each: every write/execute asks. auto-write: file writes are allowed, commands still ask. read-only: writes/commands are refused. */
-    permission?: PermissionLevel;
-    onEvent?: (event: AgentActivityEvent) => void;
-    maxSteps?: number;
-    modelOptions?:
-      { reasoningEffort?: "low" | "medium" | "high"; temperature?: number } | undefined;
-  }): Promise<AgentResult> {
-    const tools = this.workspaceTools.list();
+  async run(options: AgentRunnerRunOptions): Promise<AgentResult> {
+    const tools = options.tools ?? this.workspaceTools.list();
     const definitions = tools.map(toProviderTool);
     const messages: ModelMessage[] = [
       {
         role: "system",
-        content: systemInstruction(options.workspaceNames),
+        content: options.systemInstruction ?? systemInstruction(options.workspaceNames),
       },
       ...options.history.map((message) => ({ ...message })),
     ];
@@ -142,11 +157,10 @@ export class AgentRunner {
           };
         }
         const tool = tools.find((candidate) => candidate.name === call.name);
-        options.onEvent?.({
-          kind: "tool-started",
-          tool: call.name,
-          risk: tool?.risk ?? "read",
-        });
+        // Sub-agent delegations emit their own labelled events from runChildAgent once parsed.
+        if (call.name !== SUBAGENT_TOOL_NAME) {
+          options.onEvent?.({ kind: "tool-started", tool: call.name, risk: tool?.risk ?? "read" });
+        }
         const result = await this.executeTool(
           tools,
           call.name,
@@ -155,6 +169,7 @@ export class AgentRunner {
           options.requestApproval,
           options.onEvent,
           options.permission,
+          options,
         );
         if (result.changed) changedWorkspace = true;
         if (result.commandSucceeded) successfulCommands += 1;
@@ -185,6 +200,7 @@ export class AgentRunner {
     requestApproval: (request: ApprovalRequest) => Promise<boolean>,
     onEvent?: (event: AgentActivityEvent) => void,
     permission?: PermissionLevel,
+    runOptions?: AgentRunnerRunOptions,
   ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean; failure?: string }> {
     const tool = tools.find((candidate) => candidate.name === name);
     if (!tool) {
@@ -216,6 +232,9 @@ export class AgentRunner {
       onEvent?.({ kind: "approval-resolved", tool: tool.name, approved });
       if (!approved) return failure("User denied this tool call.", name, "denied by user");
     }
+    if (tool.name === SUBAGENT_TOOL_NAME && runOptions) {
+      return this.runChildAgent(args, tools, signal, onEvent, permission, runOptions);
+    }
     try {
       const content = await tool.execute(args, signal);
       onEvent?.({ kind: "tool-completed", tool: tool.name });
@@ -228,6 +247,68 @@ export class AgentRunner {
       const reason = error instanceof Error ? error.message : "Tool execution failed.";
       onEvent?.({ kind: "tool-failed", tool: tool.name, reason });
       return failure(reason, name, reason);
+    }
+  }
+
+  /** One delegation: a child runtime with a fresh conversation, scoped tools and the parent's approval gate. */
+  private async runChildAgent(
+    args: unknown,
+    parentTools: ExtensionTool[],
+    signal: AbortSignal,
+    onEvent: ((event: AgentActivityEvent) => void) | undefined,
+    permission: PermissionLevel | undefined,
+    runOptions: AgentRunnerRunOptions,
+  ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean; failure?: string }> {
+    const parsed = subagentInputSchema.safeParse(args);
+    if (!parsed.success)
+      return failure(
+        "agent requires {description, prompt}.",
+        SUBAGENT_TOOL_NAME,
+        "invalid arguments",
+      );
+    const input = parsed.data;
+    const type = resolveSubagentType(input);
+    const childTools = subagentTools(parentTools, type);
+    const started = Date.now();
+    onEvent?.({ kind: "subagent-started", tool: SUBAGENT_TOOL_NAME, label: input.description });
+    try {
+      const result = await this.run({
+        config: runOptions.config,
+        apiKey: runOptions.apiKey,
+        history: [{ role: "user", content: input.prompt }],
+        workspaceNames: runOptions.workspaceNames,
+        signal,
+        onDelta: () => undefined,
+        requestApproval: runOptions.requestApproval,
+        permission: type === "explorer" ? "read-only" : permission,
+        onEvent,
+        maxSteps: SUBAGENT_MAX_STEPS,
+        modelOptions: runOptions.modelOptions,
+        tools: childTools,
+        systemInstruction: subagentSystem(type),
+      });
+      const report = subagentReport(input, type, result, Date.now() - started);
+      onEvent?.({
+        kind: "subagent-completed",
+        tool: SUBAGENT_TOOL_NAME,
+        label: input.description,
+        approved: result.stopped || Boolean(result.error) ? false : true,
+      });
+      return {
+        content: report,
+        changed: false,
+        commandSucceeded: false,
+        ...(result.error ? { failure: `subagent "${input.description}": ${result.error}` } : {}),
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Sub-agent execution failed.";
+      onEvent?.({
+        kind: "subagent-completed",
+        tool: SUBAGENT_TOOL_NAME,
+        label: input.description,
+        approved: false,
+      });
+      return failure(reason, SUBAGENT_TOOL_NAME, reason);
     }
   }
 

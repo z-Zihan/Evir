@@ -5,6 +5,7 @@ import * as vscode from "vscode";
 import { z } from "zod";
 import { ChangeTracker } from "./change-tracker";
 import { pathIsInside } from "./workspace-boundary";
+import { SUBAGENT_TOOL_NAME, subagentToolDefinition } from "./subagent";
 
 const MAX_READ_BYTES = 256 * 1024;
 const MAX_OUTPUT_BYTES = 256 * 1024;
@@ -42,6 +43,17 @@ export class WorkspaceTools {
       this.searchFilesTool(),
       this.writeFileTool(),
       this.runCommandTool(),
+      // Delegation tool. The AgentRunner intercepts it before execution; this definition only
+      // advertises it to the model (risk "read" → launching never prompts, the child's own
+      // writes/commands do).
+      {
+        name: SUBAGENT_TOOL_NAME,
+        description: subagentToolDefinition().description,
+        risk: "read",
+        parameters: subagentToolDefinition().parameters,
+        execute: () =>
+          Promise.reject(new Error("The agent tool must be dispatched by the AgentRunner.")),
+      },
       this.gitTool("git_status", "Show the workspace Git status.", ["status", "--short"]),
       this.gitTool("git_diff", "Show unstaged workspace changes.", ["diff", "--no-ext-diff"]),
     ];

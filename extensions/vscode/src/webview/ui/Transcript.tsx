@@ -27,6 +27,8 @@ export type ActivityRow = {
   risk?: string | undefined;
   approved?: boolean | undefined;
   reason?: string | undefined;
+  /** Sub-agent delegation label (subagent-* events). */
+  label?: string | undefined;
 };
 
 export type Approval = {
@@ -166,6 +168,18 @@ export function MessageRow({
 
 function activityStatus(row: ActivityRow): { label: string; icon: ReactNode } {
   switch (row.kind) {
+    case "subagent-started":
+      return {
+        label: "running",
+        icon: <span className="size-1.5 animate-pulse rounded-full bg-primary" />,
+      };
+    case "subagent-completed":
+      return row.approved
+        ? { label: "reported", icon: <span className="size-1.5 rounded-full bg-success" /> }
+        : {
+            label: "stopped",
+            icon: <span className="size-1.5 rounded-full bg-muted-foreground" />,
+          };
     case "tool-started":
       return {
         label: "running",
@@ -197,13 +211,17 @@ export function ActivityCards({ rows }: { rows: ActivityRow[] }) {
   if (rows.length === 0) return null;
   const byTool = new Map<string, ActivityRow[]>();
   for (const row of rows) {
-    const list = byTool.get(row.tool) ?? [];
+    // Sub-agent cards are keyed by their label so two delegations stay separate.
+    const key = row.tool === "agent" && row.label ? `agent:${row.label}` : row.tool;
+    const list = byTool.get(key) ?? [];
     list.push(row);
-    byTool.set(row.tool, list);
+    byTool.set(key, list);
   }
   return (
     <section id="activity" aria-label="Agent activity" className="flex flex-col gap-1.5">
-      {Array.from(byTool.entries()).map(([tool, toolRows]) => {
+      {Array.from(byTool.entries()).map(([key, toolRows]) => {
+        const isAgent = toolRows[0]?.tool === "agent";
+        const tool = isAgent ? (toolRows[0]?.label ?? "sub-agent") : key;
         const status = activityStatus(toolRows.at(-1)!);
         return (
           <Collapsible
