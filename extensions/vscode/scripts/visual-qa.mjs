@@ -465,9 +465,57 @@ try {
   if (fit.scrollWidth > fit.innerWidth || (fit.composerBottom ?? Infinity) > fit.innerHeight) {
     throw new Error(`Evir webview does not fit its viewport: ${JSON.stringify(fit)}`);
   }
-  // Composer order: prompt → mode toggles → model → send (Cline / Continue / VS Code layout).
-  if (focusedId !== "ask-mode")
+  // Composer order: prompt → attach → mode toggles → permission → model → send.
+  if (focusedId !== "attach")
     throw new Error(`Unexpected keyboard focus after prompt: ${focusedId}`);
+  // Send button sits inside the composer card with breathing room, not flush against its edge.
+  const composerGeometry = await contentFrame.locator("html").evaluate(() => {
+    const card = document.querySelector(".composer").getBoundingClientRect();
+    const send = document.querySelector("#send").getBoundingClientRect();
+    return {
+      insetRight: Math.round(card.right - send.right),
+      insetBottom: Math.round(card.bottom - send.bottom),
+      inside: send.left >= card.left && send.right <= card.right && send.bottom <= card.bottom,
+    };
+  });
+  if (
+    !composerGeometry.inside ||
+    composerGeometry.insetRight < 6 ||
+    composerGeometry.insetBottom < 6
+  ) {
+    throw new Error(
+      "Send button must sit inside the composer with padding: " + JSON.stringify(composerGeometry),
+    );
+  }
+  // Permission selector follows the mode: enabled only while Agent is active. The host may
+  // bounce Agent back to Ask (untrusted / no workspace), so check against the settled state.
+  await page.waitForTimeout(600);
+  // enabled ⇔ Agent active AND not running (the send-key test above may have started a run).
+  const permissionFollowsMode = async () =>
+    contentFrame.locator("html").evaluate(() => {
+      const agent = document.querySelector("#agent-mode").getAttribute("aria-pressed") === "true";
+      const running = !document.querySelector("#stop").hidden;
+      const disabled = document.querySelector("#permission").disabled;
+      return disabled === !(agent && !running);
+    });
+  if (!(await permissionFollowsMode()))
+    throw new Error("Permission selector does not follow the mode");
+  if (await contentFrame.locator("#agent-mode").isEnabled()) {
+    await contentFrame.locator("#agent-mode").click();
+    await page.waitForTimeout(600); // let the host's state settle (it may legitimately bounce back to Ask)
+    if (!(await permissionFollowsMode()))
+      throw new Error("Permission selector does not follow the mode after switching");
+  }
+  if (await contentFrame.locator("#permission").isDisabled()) {
+    // Agent unavailable here: the rest of the permission checks need it, so skip them.
+  } else {
+    await contentFrame.locator("#permission").selectOption("read-only");
+    await page.waitForTimeout(800);
+    if ((await contentFrame.locator("#permission").inputValue()) !== "read-only")
+      throw new Error("Permission level did not stick after state refresh");
+    await contentFrame.locator("#permission").selectOption("ask-each");
+    await page.waitForTimeout(600);
+  }
 
   process.stdout.write(
     `${JSON.stringify({ theme, fit, focusedId, approvalFocus, screenshots: outputPath }, null, 2)}\n`,

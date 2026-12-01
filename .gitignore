@@ -6,6 +6,7 @@
 .env
 .env.*
 .vscode-test/
+.vscode-test
 artifacts
 dist
 docs/benchmarks/*.json

@@ -1,6 +1,6 @@
 import type * as vscode from "vscode";
 import { z } from "zod";
-import type { ConversationMessage, ConversationMode } from "./types";
+import type { ConversationMessage, ConversationMode, PermissionLevel } from "./types";
 
 /**
  * Multi-session conversation store (workspaceState):
@@ -27,6 +27,7 @@ export const sessionSchema = z.object({
   id: z.string(),
   title: z.string().max(120),
   mode: z.enum(["ask", "agent"]).optional(),
+  permission: z.enum(["ask-each", "auto-write", "read-only"]).optional(),
   profileId: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -117,6 +118,13 @@ export class ConversationStore {
     this.activeId = session.id;
     await this.persist();
     return session;
+  }
+
+  /** Permission level of the active conversation (how much the Agent may do without asking). */
+  async setPermission(level: PermissionLevel): Promise<void> {
+    const session = this.active() ?? (await this.create());
+    session.permission = level;
+    await this.persist();
   }
 
   /** Sets the mode of the active conversation (the toolbar toggle is per conversation). */

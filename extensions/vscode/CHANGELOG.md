@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+- **Composer fixed.** The send button sat flush against the card edge and, with longer localized labels, overflowed it. Controls now wrap onto two rows like Cline / Codex sidebars (actions + round send button on the first, model picker on its own line); the send button keeps breathing room inside the card.
+- **Permission control in the composer** (Agent mode): **Ask every time** (default — writes and commands ask), **Auto-edit files** (file writes go through, commands still ask), **Read only** (writes and commands are refused; the run ends _incomplete_ with the reason). Per conversation, like the mode.
+- **Attach files** with the paperclip button: pick workspace files and they are referenced as `@path` in the message (Agent reads them on demand).
+
 ## 0.3.2
 
 - **Cleaner view, aligned with how Cline / Continue / VS Code's own chat are laid out.** The header is one quiet line (conversation name + actions); mode switch and model picker moved into the composer's bottom toolbar; the empty state is centred with prompt chips; icons are proper Codicon-style SVGs instead of emoji; the composer is a single rounded card that highlights on focus.

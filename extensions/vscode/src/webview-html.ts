@@ -9,7 +9,18 @@ function nonce(): string {
 
 /** Inline Codicon-style icon (CSP forbids img-src; SVG elements are fine). */
 function icon(
-  name: "add" | "edit" | "trash" | "gear" | "history" | "close" | "send" | "plus" | "sparkle",
+  name:
+    | "add"
+    | "edit"
+    | "trash"
+    | "gear"
+    | "history"
+    | "close"
+    | "send"
+    | "plus"
+    | "sparkle"
+    | "attach"
+    | "shield",
 ): string {
   const paths: Record<string, string> = {
     add: '<path d="M9 3.5v5h5v1H9v5H8v-5H3v-1h5v-5h1z"/>',
@@ -25,6 +36,10 @@ function icon(
     send: '<path d="M3 3.5l12 5.5-12 5.5 2-5.5-2-5.5zm2.4 6.3l-.9 2.6 7.6-3.4H5.4zM4.5 5.6l.9 2.6h6.7l-7.6-2.6z"/>',
     sparkle:
       '<path d="M8 2l1.2 3.8L13 7l-3.8 1.2L8 12 6.8 8.2 3 7l3.8-1.2L8 2zm5 7l.6 1.9 1.9.6-1.9.6L13 14l-.6-1.9-1.9-.6 1.9-.6L13 9z"/>',
+    attach:
+      '<path d="M13.5 7.5l-5.3 5.3a2.5 2.5 0 0 1-3.5-3.5l5.3-5.3a1.7 1.7 0 0 1 2.4 2.4L7.1 11.7a.8.8 0 0 1-1.2-1.2l4.9-4.9-.7-.7-4.9 4.9a1.8 1.8 0 0 0 2.5 2.5l5.3-5.3a2.5 2.5 0 0 0-3.5-3.5L4.2 9.6a3.3 3.3 0 0 0 4.7 4.7l5.3-5.3-.7-.7z"/>',
+    shield:
+      '<path d="M9 1.5l6 2.2v4.1c0 3.6-2.5 6.9-6 8.7-3.5-1.8-6-5.1-6-8.7V3.7l6-2.2zm0 1.6L4.5 5v3c0 2.9 1.9 5.6 4.5 7.2 2.6-1.6 4.5-4.3 4.5-7.2V5L9 3.1z"/>',
   };
   return `<svg class="codicon" viewBox="0 0 18 18" width="16" height="16" aria-hidden="true" fill="currentColor">${paths[name]}</svg>`;
 }
@@ -120,7 +135,11 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .composer:focus-within { border-color: var(--vscode-focusBorder); }
     textarea { display: block; width: 100%; min-height: 64px; max-height: 220px; resize: vertical; border: 0; padding: 10px 12px 4px; color: var(--vscode-input-foreground); background: transparent; line-height: 1.5; }
     .composer textarea:focus-visible { outline: none; }
-    .composer-tools { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px 10px; }
+    /* Two rows, as in Cline / Codex sidebars: actions + send on the first, the model picker on its
+       own line — so a narrow sidebar or a longer (localized) label never pushes the send button out. */
+    .composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; }
+    .composer-tools > .model-select { flex: 1 1 100%; order: 5; height: 24px; }
+    .send-buttons { margin-left: auto; }
     .modes { display: inline-flex; padding: 2px; background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background)); border: 1px solid var(--vscode-widget-border, transparent); border-radius: var(--radius); }
     .modes button { min-width: 46px; padding: 2px 9px; border-radius: 4px; color: var(--vscode-descriptionForeground); background: transparent; font-size: 12px; font-weight: 500; cursor: pointer; }
     .modes button:hover { color: var(--vscode-foreground); }
@@ -128,7 +147,11 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .model-select { flex: 1; min-width: 0; width: 0; height: 26px; padding: 0 6px; border: 1px solid transparent; border-radius: 5px; color: var(--vscode-descriptionForeground); background: transparent; text-overflow: ellipsis; font-size: 12px; }
     .model-select:hover, .model-select:focus { border-color: var(--vscode-widget-border); color: var(--vscode-foreground); background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background)); }
     .send-buttons { display: flex; gap: 6px; flex: none; }
-    #send.primary { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border-radius: 6px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+    #send.primary { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border-radius: 50%; color: var(--vscode-button-foreground); background: var(--vscode-button-background); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: opacity .12s ease; }
+    #send.primary:disabled { opacity: .45; box-shadow: none; }
+    .permission-select { flex: none; max-width: 112px; height: 24px; padding: 0 4px 0 6px; border: 1px solid transparent; border-radius: 5px; color: var(--vscode-descriptionForeground); background: transparent; font-size: 11px; text-overflow: ellipsis; }
+    .permission-select:hover, .permission-select:focus { border-color: var(--vscode-widget-border); color: var(--vscode-foreground); background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background)); }
+    .permission-select[data-level="auto-write"] { color: var(--vscode-charts-yellow, #c4a000); }
     #send.primary:hover { background: var(--vscode-button-hoverBackground); }
     #send.primary .codicon { width: 14px; height: 14px; }
     .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0; padding: 0 8px 6px 10px; }
@@ -233,10 +256,16 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
         <textarea id="prompt" aria-label="${html(text.placeholderAsk)}" placeholder="${html(text.placeholderAsk)}"></textarea>
         <p id="mode-warning" class="mode-warning"></p>
         <div class="composer-tools">
+          <button id="attach" class="icon-button" type="button" aria-label="${html(text.attachFile)}" title="${html(text.attachFile)}">${icon("attach")}</button>
           <div class="modes" role="group" aria-label="Mode">
             <button id="ask-mode" type="button" aria-pressed="true" title="${html(text.askHint)}">${html(text.ask)}</button>
             <button id="agent-mode" type="button" aria-pressed="false" title="${html(text.agentHint)}">${html(text.agent)}</button>
           </div>
+          <select id="permission" class="permission-select" aria-label="${html(text.permissionLabel)}" title="${html(text.permissionLabel)}">
+            <option value="ask-each">${html(text.permissionAskEach)}</option>
+            <option value="auto-write">${html(text.permissionAutoWrite)}</option>
+            <option value="read-only">${html(text.permissionReadOnly)}</option>
+          </select>
           <select id="model" class="model-select" aria-label="${html(text.modelLabel)}" title="${html(text.modelLabel)}"></select>
           <div class="send-buttons">
             <button id="stop" class="secondary" type="button" hidden>${html(text.stop)}</button>
@@ -330,7 +359,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     window.addEventListener("error", (event) => { if (window.__evirQaTap) window.dispatchEvent(new CustomEvent("evir-qa-out", { detail: { type: "error", message: String(event.message), source: event.filename, line: event.lineno } })); });
     const vscode = acquireVsCodeApi();
     const labels = ${labels};
-    const state = { configured: false, config: undefined, profiles: [], activeProfileId: undefined, hasApiKey: false, messages: [], sessions: [], activeSessionId: undefined, activeTitle: "", running: false, mode: "ask", workspaceTrusted: false, workspaceLocal: false, workspaceName: undefined, settings: { language: "auto", sendKey: "mod+enter", maxSteps: 10, showActivity: true }, loadError: undefined };
+    const state = { configured: false, config: undefined, profiles: [], activeProfileId: undefined, hasApiKey: false, messages: [], sessions: [], activeSessionId: undefined, activeTitle: "", permission: "ask-each", running: false, mode: "ask", workspaceTrusted: false, workspaceLocal: false, workspaceName: undefined, settings: { language: "auto", sendKey: "mod+enter", maxSteps: 10, showActivity: true }, loadError: undefined };
     const byId = (id) => document.getElementById(id);
     const prompt = byId("prompt");
     const dialog = byId("provider-dialog");
@@ -383,6 +412,9 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       prompt.placeholder = state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk;
       prompt.setAttribute("aria-label", prompt.placeholder);
       byId("send-hint").textContent = state.settings.sendKey === "enter" ? labels.sendHintEnter : labels.sendHintMod;
+      const perm = byId("permission");
+      perm.value = state.permission; perm.dataset.level = state.permission; perm.disabled = state.mode !== "agent" || state.running;
+      perm.title = state.mode === "agent" ? labels.permissionLabel : labels.permissionNeedsAgent;
     }
     function fillProfileForm(profile) {
       byId("profile-name").value = profile ? profile.name : "";
@@ -521,6 +553,8 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       if (byId("provider-form").reportValidity()) post({ type: "test-provider", config: currentConfig(false), apiKey: byId("api-key").value });
     });
     byId("reset-profiles").addEventListener("click", () => post({ type: "reset-profiles" }));
+    byId("attach").addEventListener("click", () => post({ type: "attach" }));
+    byId("permission").addEventListener("change", () => post({ type: "set-permission", level: byId("permission").value }));
     byId("ask-mode").addEventListener("click", () => { state.mode = "ask"; updateModeAvailability(); post({ type: "set-mode", mode: "ask" }); });
     byId("agent-mode").addEventListener("click", () => { if (!byId("agent-mode").disabled) { state.mode = "agent"; updateModeAvailability(); post({ type: "set-mode", mode: "agent" }); } });
     byId("send").addEventListener("click", sendPrompt); byId("stop").addEventListener("click", () => post({ type: "stop" }));

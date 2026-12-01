@@ -1,5 +1,6 @@
 import type { ProviderConfig } from "./types";
 import type { ProviderClient } from "./provider-client";
+import type { PermissionLevel } from "./types";
 import type { ExtensionTool, ToolRisk, WorkspaceTools } from "./workspace-tools";
 
 export interface ApprovalRequest {
@@ -55,6 +56,8 @@ export class AgentRunner {
     signal: AbortSignal;
     onDelta: (content: string) => void;
     requestApproval: (request: ApprovalRequest) => Promise<boolean>;
+    /** ask-each: every write/execute asks. auto-write: file writes are allowed, commands still ask. read-only: writes/commands are refused. */
+    permission?: PermissionLevel;
     onEvent?: (event: AgentActivityEvent) => void;
     maxSteps?: number;
     modelOptions?:
@@ -151,6 +154,7 @@ export class AgentRunner {
           options.signal,
           options.requestApproval,
           options.onEvent,
+          options.permission,
         );
         if (result.changed) changedWorkspace = true;
         if (result.commandSucceeded) successfulCommands += 1;
@@ -180,6 +184,7 @@ export class AgentRunner {
     signal: AbortSignal,
     requestApproval: (request: ApprovalRequest) => Promise<boolean>,
     onEvent?: (event: AgentActivityEvent) => void,
+    permission?: PermissionLevel,
   ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean; failure?: string }> {
     const tool = tools.find((candidate) => candidate.name === name);
     if (!tool) {
@@ -193,7 +198,15 @@ export class AgentRunner {
       onEvent?.({ kind: "tool-failed", tool: name, reason: "invalid JSON arguments" });
       return failure("Tool arguments must be valid JSON.", name, "invalid JSON arguments");
     }
-    if (tool.risk !== "read") {
+    if (tool.risk !== "read" && permission === "read-only") {
+      onEvent?.({ kind: "tool-failed", tool: tool.name, reason: "read-only mode" });
+      return failure(
+        `Tool ${tool.name} is not available in read-only mode.`,
+        tool.name,
+        "read-only mode",
+      );
+    }
+    if (tool.risk !== "read" && !(permission === "auto-write" && tool.risk === "write")) {
       onEvent?.({ kind: "approval-waiting", tool: tool.name, risk: tool.risk });
       const approved = await requestApproval({
         title: tool.name,
