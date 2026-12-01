@@ -176,7 +176,11 @@ export type HostMessage =
         | "approval-resolved"
         | "tool-completed"
         | "tool-failed"
+        | "subagent-started"
+        | "subagent-completed"
         | "verification";
+      /** Label of a sub-agent delegation (subagent-* events). */
+      label?: string | undefined;
       seq: number;
       tool?: string;
       risk?: "read" | "write" | "execute";

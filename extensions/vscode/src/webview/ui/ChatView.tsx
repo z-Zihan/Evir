@@ -73,6 +73,7 @@ export function liveReducer(live: LiveState, message: HostMessage): LiveState {
             seq: message.seq,
             kind: message.event,
             tool: message.tool ?? "",
+            label: message.label,
             risk: message.risk,
             approved: message.approved,
             reason: message.reason,

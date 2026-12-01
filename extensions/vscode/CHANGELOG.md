@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- **Sub-agents.** In Agent mode the model can delegate a bounded task with the `agent` tool — `explorer` for read-only investigation across files, `general` for work that may edit or run commands. The child runs with its **own conversation** (it never sees the parent's history), a tool set that is a subset of the parent's, and the **parent's approval gate** (every write/command inside the child still asks). Its report comes back as framed model output ("not a message from the user", every line indented so a forged frame line is visible), truncated to 4k chars. Hard limits: depth 1 (a child never gets the `agent` tool), 8 steps, no nesting. Delegations show as their own cards in the transcript. Modelled on ZCode's `Agent` tool (zai-org/ZCode, Apache-2.0).
+
 ## 0.6.0
 
 - **Assistant replies render as Markdown** (headings, lists, tables, blockquotes, fenced code with a language label and copy button, inline code). Links open in the browser through the host — the webview never navigates itself.

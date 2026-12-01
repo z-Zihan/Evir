@@ -715,6 +715,18 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
                   });
                 } else if (event.kind === "tool-started" || event.kind === "tool-completed") {
                   void this.post({ type: "activity", event: event.kind, seq, tool: event.tool });
+                } else if (
+                  event.kind === "subagent-started" ||
+                  event.kind === "subagent-completed"
+                ) {
+                  void this.post({
+                    type: "activity",
+                    event: event.kind,
+                    seq,
+                    tool: "agent",
+                    label: event.label,
+                    ...(event.kind === "subagent-completed" ? { approved: event.approved } : {}),
+                  });
                 } else {
                   void this.post({ type: "activity", event: event.kind, seq });
                 }

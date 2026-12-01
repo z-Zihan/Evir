@@ -456,6 +456,22 @@ try {
     send({ type: "stream-start", messageId: "a1" });
     send({ type: "activity", event: "tool-completed", seq: 1, tool: "search_files", risk: "read" });
     send({ type: "activity", event: "tool-completed", seq: 2, tool: "read_file", risk: "read" });
+    // Sub-agent delegation: its own card, keyed by label, "running" then "reported".
+    send({
+      type: "activity",
+      event: "subagent-started",
+      seq: 3,
+      tool: "agent",
+      label: "find config",
+    });
+    send({
+      type: "activity",
+      event: "subagent-completed",
+      seq: 4,
+      tool: "agent",
+      label: "find config",
+      approved: true,
+    });
     send({
       type: "stream-delta",
       messageId: "a1",
@@ -473,6 +489,17 @@ try {
   // after the run ends (assistant reply persisted), then the approval for the next step.
   await page.waitForTimeout(400);
   await iframe.screenshot({ path: screenshotPath("evir-streaming") });
+  {
+    const cards = await contentFrame
+      .locator("#activity")
+      .evaluate((root) =>
+        [...root.querySelectorAll("section, div")]
+          .map((el) => el.textContent ?? "")
+          .filter((t) => /find config/.test(t)),
+      );
+    if (!cards.some((t) => /reported/.test(t)))
+      throw new Error("sub-agent card should show its label and 'reported'");
+  }
   await contentFrame.locator("html").evaluate(() => {
     const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
     send({ type: "stream-end" });
