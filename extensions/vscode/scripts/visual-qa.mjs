@@ -378,7 +378,10 @@ try {
   await iframe.screenshot({ path: screenshotPath("evir-approval") });
   await contentFrame.getByRole("button", { name: /Deny|拒绝/ }).click();
 
-  // Synthetic conversation (no network) for Marketplace screenshots.
+  // Synthetic conversation (no network) for Marketplace screenshots. Let any state the host
+  // pushes after the previous step settle first — a state with a different activeSessionId
+  // would (correctly) clear the in-flight stream we are about to fake.
+  await page.waitForTimeout(800);
   await contentFrame.locator("html").evaluate(() => {
     const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
     send({
@@ -397,13 +400,12 @@ try {
         },
       ],
     });
-    send({ type: "stream-start", messageId: "a1", sessionId: "s-shots" });
+    send({ type: "stream-start", messageId: "a1" });
     send({ type: "activity", event: "tool-completed", seq: 1, tool: "search_files", risk: "read" });
     send({ type: "activity", event: "tool-completed", seq: 2, tool: "read_file", risk: "read" });
     send({
       type: "stream-delta",
       messageId: "a1",
-      sessionId: "s-shots",
       content:
         "Commands are declared in `package.json` under `contributes.commands` and activated from `src/extension.ts`.\n\n" +
         "- `evir.open` — opens the Evir view\n" +
@@ -413,7 +415,34 @@ try {
         "- `evir.showLastDiff` / `evir.revertLastChange` — inspect or roll back the last file write\n\n" +
         "I'll add this list to the README now — you'll get an approval prompt before anything is written.",
     });
-    send({ type: "stream-end", sessionId: "s-shots" });
+  });
+  // Screenshot mid-stream (live text + tool cards), then the settled state the host pushes
+  // after the run ends (assistant reply persisted), then the approval for the next step.
+  await page.waitForTimeout(400);
+  await iframe.screenshot({ path: screenshotPath("evir-streaming") });
+  await contentFrame.locator("html").evaluate(() => {
+    const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
+    send({ type: "stream-end" });
+    send({
+      type: "state",
+      mode: "agent",
+      activeSessionId: "s-shots",
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          content:
+            "Find where this extension registers its commands and summarize each one in a line. Then add the list to the README.",
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          createdAt: Date.now(),
+          content:
+            "Commands are declared in `package.json` under `contributes.commands` and activated from `src/extension.ts`.\n\n- `evir.open` — opens the Evir view\n- `evir.configureProvider` — protocol, base URL, model and API key\n\nI'll add this list to the README now — you'll get an approval prompt before anything is written.",
+        },
+      ],
+    });
     send({
       type: "approval",
       requestId: "00000000-0000-4000-8000-000000000001",

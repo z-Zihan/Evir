@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- **The transcript now looks like the desktop app**, on the same components: assistant turns get the Evir role rail (avatar mark + "thinking" indicator while streaming), user turns are right-aligned capsules, tool calls are collapsible cards with status badges (running / awaiting approval / done / failed), approvals are alert-style cards. The empty state follows the desktop's `ChatEmptyState` (eyebrow, title, icon suggestion cards). All from the repo's `ai-elements` / shadcn layer — no element-level CSS.
+- Streaming: the live reply renders in the transcript as it arrives; the settled reply replaces it when the run ends.
+
 ## 0.4.1
 
 - **Every control in the webview is now a shared component** — the hand-rolled `<button>`/`<input>`/`<select>` elements left over from the 0.4.0 migration are replaced by the desktop's `Button`, `Input`, `Textarea`, `Label`, `Checkbox`, `Badge` (through a small `primitives.tsx` layer: `IconButton`, `SendButton`, `Select`, `SelectInline`, `Field`). No element-level class lists in the views any more.
