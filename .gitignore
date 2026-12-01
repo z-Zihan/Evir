@@ -17,3 +17,8 @@ src-tauri/target
 src-tauri/target/
 eval/.tmp/
 eval/results/
+
+# tsc -b emit next to sources (never commit; the build writes to dist/)
+src/**/*.js
+extensions/vscode/src/**/*.js
+extensions/vscode/test/**/*.js
