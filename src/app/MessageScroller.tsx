@@ -96,7 +96,10 @@ export const MessageScroller = forwardRef<MessageScrollerHandle, MessageScroller
       lastScrollTopRef.current = element.scrollTop;
       const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
       const atBottom = shouldAttachToBottom(distance);
-      const scrolledUp = element.scrollTop < previousTop;
+      // "At the very top and not at the bottom" is an upward scroll even when previousTop was
+      // pre-set to 0 by scrollToBottom (0 < 0 is false): a reader who jumps to the top right
+      // after the conversation opened must still detach from follow.
+      const scrolledUp = element.scrollTop < previousTop || (element.scrollTop === 0 && !atBottom);
       // Reaching the bottom by any means re-follows; only an upward scroll
       // may detach — programmatic frames (auto follow, smooth jump) move
       // downward, so they can never break follow or flash the pill.

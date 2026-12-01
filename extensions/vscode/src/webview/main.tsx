@@ -1,0 +1,130 @@
+/**
+ * Evir webview (React). Talks to the extension host over `window.postMessage` with the same
+ * HostMessage / WebviewMessage protocol the HTML version used; the host side is unchanged.
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+
+import type { Strings } from "../localization";
+import type { HostMessage, PermissionLevel, WebviewMessage } from "../types";
+import { ChatView } from "./ui/ChatView";
+import { ProviderDialog, SessionsDialog, SettingsDialog, openDialog } from "./ui/Dialogs";
+
+declare global {
+  interface Window {
+    __evirQaTap?: boolean;
+    __EVIR_LABELS?: Strings;
+  }
+  /** Provided by VS Code in every webview. */
+  function acquireVsCodeApi(): { postMessage(message: unknown): void };
+}
+
+export /** Initial strings are injected into the HTML so the first paint is already localized. */
+const initialLabels = (window.__EVIR_LABELS ?? {}) as Strings;
+const vscode = acquireVsCodeApi();
+
+function post(message: WebviewMessage): void {
+  vscode.postMessage(message);
+  if (window.__evirQaTap) window.dispatchEvent(new CustomEvent("evir-qa-out", { detail: message }));
+}
+
+export { post };
+
+/** The `state` message the host pushes; the single source of truth for the view's data. */
+export type State = Extract<HostMessage, { type: "state" }>;
+
+const initialState: State = {
+  type: "state",
+  configured: false,
+  profiles: [],
+  hasApiKey: false,
+  messages: [],
+  sessions: [],
+  activeTitle: "",
+  permission: "ask-each",
+  settings: {
+    language: "auto",
+    sendKey: "enter",
+    maxSteps: 10,
+    showActivity: true,
+    defaultMode: "agent",
+  },
+  running: false,
+  workspaceTrusted: false,
+  workspaceLocal: false,
+  mode: "ask",
+};
+
+function App() {
+  const [state, setState] = useState<State>(initialState);
+  // Labels are injected with the HTML; the host re-renders the whole webview on language change.
+  const labels = initialLabels;
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<unknown>) => {
+      const data = event.data as HostMessage;
+      if (!data || typeof data !== "object" || !("type" in data)) return;
+      if (data.type === "state") {
+        setState((previous) => ({ ...previous, ...data }));
+        return;
+      }
+      // Everything that is not `state` (stream-*, approval, activity, notice, insert-text, focus,
+      // open-*) is reduced by ChatView through the same channel.
+      window.dispatchEvent(new CustomEvent("evir-host", { detail: data }));
+    };
+    window.addEventListener("message", onMessage);
+    post({ type: "ready" });
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  const send = useCallback(
+    (text: string, mode: "ask" | "agent") => post({ type: "send", text, mode }),
+    [],
+  );
+  const setMode = useCallback((mode: "ask" | "agent") => post({ type: "set-mode", mode }), []);
+  const setPermission = useCallback(
+    (level: PermissionLevel) => post({ type: "set-permission", level }),
+    [],
+  );
+  const selectProfile = useCallback((id: string) => post({ type: "select-profile", id }), []);
+  const newSession = useCallback(() => post({ type: "new-session" }), []);
+  const selectSession = useCallback((id: string) => post({ type: "select-session", id }), []);
+  // Dialogs are still plain <dialog> elements owned by the host-driven forms (migrated next);
+  // opening them is a DOM concern, not a host message.
+  const openConfig = useCallback(() => openDialog("provider-dialog"), []);
+  const openSettings = useCallback(() => openDialog("settings-dialog"), []);
+
+  const actions = useMemo(
+    () => ({
+      send,
+      setMode,
+      setPermission,
+      selectProfile,
+      newSession,
+      selectSession,
+      openConfig,
+      openSettings,
+    }),
+    [
+      send,
+      setMode,
+      setPermission,
+      selectProfile,
+      newSession,
+      selectSession,
+      openConfig,
+      openSettings,
+    ],
+  );
+
+  return (
+    <>
+      <ChatView state={state} labels={labels} actions={actions} />
+      <ProviderDialog state={state} labels={labels} />
+      <SessionsDialog state={state} labels={labels} />
+      <SettingsDialog state={state} labels={labels} />
+    </>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

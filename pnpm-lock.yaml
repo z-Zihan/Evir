@@ -198,6 +198,15 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      "@base-ui-components/react":
+        specifier: 1.0.0-rc.0
+        version: 1.0.0-rc.0(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      "@tailwindcss/node":
+        specifier: ^4.3.3
+        version: 4.3.3
+      "@tailwindcss/oxide":
+        specifier: ^4.3.3
+        version: 4.3.3
       "@types/node":
         specifier: ^24.0.0
         version: 24.13.3
@@ -210,9 +219,27 @@ importers:
       "@vscode/vsce":
         specifier: ^3.6.2
         version: 3.9.2
+      class-variance-authority:
+        specifier: ^0.7.1
+        version: 0.7.1
+      clsx:
+        specifier: ^2.1.1
+        version: 2.1.1
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12
+      lucide-react:
+        specifier: ^0.468.0
+        version: 0.468.0(react@19.2.8)
+      react:
+        specifier: ^19.0.0
+        version: 19.2.8
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.2.8(react@19.2.8)
+      tailwind-merge:
+        specifier: ^3.6.0
+        version: 3.6.0
       typescript:
         specifier: ^5.8.0
         version: 5.9.3

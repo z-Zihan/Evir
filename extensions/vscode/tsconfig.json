@@ -8,7 +8,13 @@
     "exactOptionalPropertyTypes": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "types": ["node", "vscode"]
+    "types": ["node", "vscode"],
+    "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["../../src/*"]
+    },
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
   "include": [
     "src/**/*.ts",
@@ -16,6 +22,8 @@
     "vitest.config.ts",
     "../../src/core/providers/**/*.ts",
     "../../src/core/usage/types.ts",
-    "../../src/vite-env.d.ts"
+    "../../src/vite-env.d.ts",
+    "src/webview/**/*.tsx",
+    "src/webview/**/*.ts"
   ]
 }

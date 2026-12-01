@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **The webview is now a React app built on the desktop's shadcn components** (React 19 + Tailwind 4 + Base UI, already in the repo — zero new runtime dependencies). Every colour, radius and font comes from VS Code's theme variables through one token layer, so light/dark/high-contrast themes and custom themes apply without any theme detection code. Bundle: ~250 KB JS + 45 KB CSS, fully inlined behind the CSP nonce.
+- Approval cards now clear as soon as you answer them; the composer keeps its send/stop slots stable while a run is in progress.
+
 ## 0.3.3
 
 - **Composer fixed.** The send button sat flush against the card edge and, with longer localized labels, overflowed it. Controls now wrap onto two rows like Cline / Codex sidebars (actions + round send button on the first, model picker on its own line); the send button keeps breathing room inside the card.

@@ -53,6 +53,14 @@ export default tseslint.config(
     },
   },
   {
+    // The VS Code webview exports its host-messaging helpers (post, liveReducer, openDialog)
+    // next to the components so unit tests can exercise the reducers without a webview.
+    files: ["extensions/vscode/src/webview/**/*.{ts,tsx}"],
+    rules: {
+      "react-refresh/only-export-components": "off",
+    },
+  },
+  {
     // MessageScroller exports its pure scroll-decision helpers
     // (shouldAttachToBottom / shouldShowJumpButton) from the same file so unit
     // tests can exercise them — jsdom has no layout, so the meaningful tests

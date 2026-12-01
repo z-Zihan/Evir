@@ -189,7 +189,12 @@ export type HostMessage =
       detail: string;
       risk: "write" | "execute";
     }
-  | { type: "notice"; level: "info" | "warning" | "error"; message: string }
-  | { type: "open-config"; editId?: string | undefined }
+  | {
+      type: "notice";
+      level: "info" | "warning" | "error";
+      message: string;
+      code?: "configured" | undefined;
+    }
+  | { type: "open-config"; editId?: string | undefined; profile?: ProviderConfig | undefined }
   | { type: "open-settings" }
   | { type: "feedback-token"; hasToken: boolean };
