@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+- **Cleaner view, aligned with how Cline / Continue / VS Code's own chat are laid out.** The header is one quiet line (conversation name + actions); mode switch and model picker moved into the composer's bottom toolbar; the empty state is centred with prompt chips; icons are proper Codicon-style SVGs instead of emoji; the composer is a single rounded card that highlights on focus.
+- **Add to Evir from anywhere** — right-click a selection or a file in the editor, or a file in the Explorer, to put a reference (`path:line` + snippet, or `@path`) into the composer without sending; also on the editor title bar. `Cmd/Ctrl+Shift+Y` focuses the composer.
+- QA script can use the installed VS Code (`EVIR_QA_CODE`) instead of the pinned 300 MB test build.
+
 ## 0.3.1
 
 - **Stops the whole process tree.** Stopping a command now signals its process group and escalates to SIGKILL after a 2-second grace period, so test runners and dev servers the command spawned do not keep running (ports stay free, files are released).

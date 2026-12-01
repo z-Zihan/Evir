@@ -14,6 +14,7 @@ import { ProviderClient } from "./provider-client";
 import { ProviderStore } from "./provider-store";
 import type { ConversationMode, HostMessage, ProviderConfig, ProviderDraft } from "./types";
 import { webviewMessageSchema } from "./types";
+import { formatSelectionReference } from "./composer-reference";
 import { webviewHtml } from "./webview-html";
 import { WorkspaceTools } from "./workspace-tools";
 
@@ -102,6 +103,40 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   async reveal(): Promise<void> {
     await vscode.commands.executeCommand("workbench.view.extension.evir");
+  }
+
+  /**
+   * "Add to Evir" from the editor / explorer context menus (what Codex, Claude Code
+   * and Continue all ship): puts a file or selection reference into the composer —
+   * never sends it — so the user can add the question and decide.
+   */
+  async addToChat(resource?: vscode.Uri): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    const target = resource ?? editor?.document.uri;
+    if (!target) return;
+    const relative = vscode.workspace.asRelativePath(target, false);
+    const selection = resource ? undefined : editor?.selection;
+    const text =
+      selection && !selection.isEmpty
+        ? formatSelectionReference(
+            relative,
+            selection.start.line + 1,
+            editor!.document.getText(selection),
+          )
+        : `@${relative}\n`;
+    await this.insertText(text);
+    await this.reveal();
+  }
+
+  /** Keyboard shortcut target: open the view and put the cursor in the composer. */
+  async focusComposer(): Promise<void> {
+    await this.reveal();
+    await this.post({ type: "focus" });
+  }
+
+  /** Appends text to the composer (both views) without sending. */
+  private async insertText(text: string): Promise<void> {
+    await this.post({ type: "insert-text", text });
   }
 
   /** Same view, but in an editor tab (shares state, conversation and approvals with the sidebar). */

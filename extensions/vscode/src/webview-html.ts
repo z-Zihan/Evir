@@ -7,6 +7,28 @@ function nonce(): string {
   return crypto.randomBytes(16).toString("hex");
 }
 
+/** Inline Codicon-style icon (CSP forbids img-src; SVG elements are fine). */
+function icon(
+  name: "add" | "edit" | "trash" | "gear" | "history" | "close" | "send" | "plus" | "sparkle",
+): string {
+  const paths: Record<string, string> = {
+    add: '<path d="M9 3.5v5h5v1H9v5H8v-5H3v-1h5v-5h1z"/>',
+    plus: '<path d="M9 3.5v5h5v1H9v5H8v-5H3v-1h5v-5h1z"/>',
+    edit: '<path d="M13.6 3.4a1.2 1.2 0 0 0-1.7 0L4 11.3V14h2.7l7.9-7.9a1.2 1.2 0 0 0 0-1.7l-1-1zM12.8 4.9l.8.8-7.3 7.3H5.5v-.8l7.3-7.3zM3 15h12v1H3z"/>',
+    trash:
+      '<path d="M8 2.5a1.5 1.5 0 0 0-1.5 1.5H3v1h10V4h-3.5A1.5 1.5 0 0 0 8 2.5zM4 6v8.5A1.5 1.5 0 0 0 5.5 16h5a1.5 1.5 0 0 0 1.5-1.5V6h-1v8.5a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5V6H4zm2.5 1.5v6h1v-6h-1zm2 0v6h1v-6h-1z"/>',
+    gear: '<path d="M9 6.5A2.5 2.5 0 1 0 9 11.5 2.5 2.5 0 0 0 9 6.5zm0 1A1.5 1.5 0 1 1 9 10.5 1.5 1.5 0 0 1 9 7.5z"/><path d="M8 1.5h2l.3 1.8 1.2.5 1.5-1.1 1.4 1.4-1.1 1.5.5 1.2 1.8.3v2l-1.8.3-.5 1.2 1.1 1.5-1.4 1.4-1.5-1.1-1.2.5-.3 1.8H8l-.3-1.8-1.2-.5-1.5 1.1-1.4-1.4 1.1-1.5-.5-1.2-1.8-.3v-2l1.8-.3.5-1.2-1.1-1.5 1.4-1.4 1.5 1.1 1.2-.5.3-1.8zm1 1-.2 1.4-.2.8-.8.3-1.2.5-.7.3-.6-.5-1-.7-.3.3.7 1-.5.6-.3.7-1.4.2v.4l1.4.2.3.7.5.6-.5.6-.3.7 1-.7.6-.5.7.3 1.2.5.8.3.2.8.2 1.4h.4l.2-1.4.2-.8.8-.3 1.2-.5.7-.3.6.5 1 .7.3-.3-.7-1 .5-.6.3-.7 1.4-.2v-.4l-1.4-.2-.3-.7-.5-.6.5-.6.3-.7-1 .7-.6.5-.7-.3-1.2-.5-.8-.3-.2-.8L9.2 2.5z"/>',
+    history:
+      '<path d="M8.5 3a6 6 0 1 0 4.9 9.4l-.8-.6A5 5 0 1 1 8.5 4c1.5 0 2.8.6 3.8 1.6L10 7.5h5v-5l-1.9 1.9A6 6 0 0 0 8.5 3zm.5 3v3.3l2.5 1.5.5-.9-2-1.2V6H9z"/>',
+    close:
+      '<path d="M4 4.3l.3-.3h.4l4.3 4.3 4.3-4.3h.4l.3.3v.4L9.7 9l4.3 4.3v.4l-.3.3h-.4L9 9.7l-4.3 4.3h-.4l-.3-.3v-.4L8.3 9 4 4.7v-.4z"/>',
+    send: '<path d="M3 3.5l12 5.5-12 5.5 2-5.5-2-5.5zm2.4 6.3l-.9 2.6 7.6-3.4H5.4zM4.5 5.6l.9 2.6h6.7l-7.6-2.6z"/>',
+    sparkle:
+      '<path d="M8 2l1.2 3.8L13 7l-3.8 1.2L8 12 6.8 8.2 3 7l3.8-1.2L8 2zm5 7l.6 1.9 1.9.6-1.9.6L13 14l-.6-1.9-1.9-.6 1.9-.6L13 9z"/>',
+  };
+  return `<svg class="codicon" viewBox="0 0 18 18" width="16" height="16" aria-hidden="true" fill="currentColor">${paths[name]}</svg>`;
+}
+
 function html(value: string): string {
   const entities: Record<string, string> = {
     "&": "&amp;",
@@ -38,121 +60,153 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${token}'; script-src 'nonce-${token}';">
   <title>Evir</title>
   <style nonce="${token}">
-    :root { color-scheme: light dark; }
+    :root { color-scheme: light dark; --radius: 6px; --gap: 10px; }
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; overflow: hidden; }
-    body { color: var(--vscode-foreground); background: var(--vscode-sideBar-background); font: var(--vscode-font-size)/1.55 var(--vscode-font-family); }
+    body { color: var(--vscode-foreground); background: var(--vscode-sideBar-background); font: var(--vscode-font-size)/1.5 var(--vscode-font-family); -webkit-font-smoothing: antialiased; }
     button, input, select, textarea { font: inherit; }
-    button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid transparent; padding: 6px 10px; cursor: pointer; }
-    button:hover { background: var(--vscode-button-hoverBackground); }
+    .codicon { display: block; flex: none; }
+
+    /* Bare buttons start from nothing; only the primary action is filled. */
+    button { background: transparent; border: 0; color: inherit; }
+    .btn, #send { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 0; border-radius: var(--radius); padding: 5px 12px; cursor: pointer; }
+    .btn:hover, #send:hover { background: var(--vscode-button-hoverBackground); }
+    .btn.secondary, #stop, dialog .secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+    .btn.secondary:hover, #stop:hover { background: var(--vscode-button-secondaryHoverBackground); }
+    button:disabled { cursor: not-allowed; opacity: .5; }
     button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
-    button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
-    button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
-    button.ghost { color: var(--vscode-foreground); background: transparent; border-color: var(--vscode-widget-border); }
-    button:disabled { cursor: not-allowed; opacity: .55; }
-    /* Fixed layout: header / scrolling conversation / composer always at the bottom of the view. */
-    .shell { height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
-    .toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border); }
-    .modes { display: flex; padding: 2px; background: var(--vscode-input-background); flex: none; }
-    .modes button { min-width: 54px; color: var(--vscode-descriptionForeground); background: transparent; padding: 3px 8px; border: 0; }
-    .modes button[aria-pressed="true"] { color: var(--vscode-foreground); background: var(--vscode-list-activeSelectionBackground); }
-    .model-select { flex: 1 1 0; min-width: 0; width: 0; min-height: 28px; padding: 2px 6px; border: 1px solid var(--vscode-input-border, transparent); color: var(--vscode-input-foreground); background: var(--vscode-input-background); text-overflow: ellipsis; }
-    .icon-button { width: 32px; height: 32px; flex: none; padding: 0; background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-widget-border); border-radius: 4px; font-size: 16px; line-height: 1; }
+    .link-button { color: var(--vscode-textLink-foreground); background: transparent; border: 0; padding: 2px 0; cursor: pointer; font-weight: 500; }
+    .link-button:hover { text-decoration: underline; background: transparent; }
+
+    .icon-button { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; padding: 0; color: var(--vscode-icon-foreground); border-radius: 5px; cursor: pointer; }
     .icon-button:hover { background: var(--vscode-toolbar-hoverBackground); }
-    .icon-button.small { width: 24px; height: 24px; font-size: 13px; }
-    .session-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border); }
-    .session-title { flex: 1; min-width: 0; text-align: left; color: var(--vscode-foreground); background: transparent; border-color: transparent; padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .icon-button:disabled { opacity: .4; }
+
+    .shell { height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+
+    /* Row 1 — one quiet header line: conversation name on the left, actions on the right. */
+    .toolbar { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border); }
+    .session-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 26px; margin-right: 4px; padding: 0 6px 0 8px; border-radius: 5px; color: var(--vscode-foreground); cursor: pointer; text-align: left; }
     .session-title:hover { background: var(--vscode-toolbar-hoverBackground); }
-    .session-title:empty::before { content: attr(data-placeholder); color: var(--vscode-descriptionForeground); }
-    #session-rename { flex: 1; min-width: 0; min-height: 24px; }
-    .sessions-list { display: grid; gap: 4px; padding: 14px; }
-    .session-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 6px 8px; border: 1px solid var(--vscode-widget-border); cursor: pointer; }
-    .session-row:hover { background: var(--vscode-list-hoverBackground); }
-    .session-row.active { border-color: var(--vscode-focusBorder); }
-    .session-row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .session-row .meta { color: var(--vscode-descriptionForeground); font-size: 11px; }
-    .session-row input { min-height: 24px; padding: 2px 6px; }
-    .session-row .actions { display: flex; gap: 2px; }
-    .session-row .actions button { width: 24px; height: 24px; padding: 0; background: transparent; color: var(--vscode-foreground); border: 0; font-size: 12px; }
-    .session-row .actions button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .session-title .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+    .session-title .label:empty::before { content: attr(data-placeholder); color: var(--vscode-descriptionForeground); font-weight: 400; }
+    .session-title .codicon { color: var(--vscode-descriptionForeground); }
+    .session-title:hover .codicon { color: var(--vscode-foreground); }
+    #session-rename { flex: 1; min-width: 0; height: 26px; margin-right: 4px; padding: 0 8px; }
+
+    /* Row 2 — conversation / empty state, centered like VS Code's chat welcome. */
+    main { min-height: 0; overflow-y: auto; }
+    .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; padding: 12px; text-align: center; }
+    .empty-mark { display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; color: var(--vscode-descriptionForeground); }
+    .empty-mark .codicon { width: 28px; height: 28px; }
+    .empty h1 { margin: 6px 0 0; padding: 0 8px; font-size: 13px; font-weight: 600; line-height: normal; }
+    .empty p { max-width: min(100%, 320px); margin: 6px 0 0; color: var(--vscode-descriptionForeground); font-size: 12px; line-height: 1.5; }
+    .examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 360px; margin-top: 18px; }
+    .example { padding: 4px 10px; color: var(--vscode-foreground); background: transparent; border: 1px solid var(--vscode-widget-border); border-radius: 12px; font-size: 12px; cursor: pointer; }
+    .example:hover { background: var(--vscode-list-hoverBackground); border-color: var(--vscode-focusBorder); }
+    .empty .link-button { margin-top: 18px; font-size: 12px; }
+
+    .messages { display: grid; gap: 20px; padding: 16px 16px 8px; }
+    .message { min-width: 0; }
+    .message .role { margin-bottom: 4px; color: var(--vscode-descriptionForeground); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+    .message.user { border-left: 2px solid var(--vscode-focusBorder); padding-left: 12px; }
+    .message pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+
+    /* Row 3 — composer: one card; mode + model live in its bottom toolbar (Cline / Continue / VS Code all do this). */
+    .composer-wrap { padding: 0 12px 10px; background: var(--vscode-sideBar-background); }
+    .mode-warning { display: none; margin: 0; padding: 0 12px 4px; color: var(--vscode-descriptionForeground); font-size: 11px; line-height: 1.4; }
+    .mode-warning.warning { color: var(--vscode-errorForeground); }
+    .composer { border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); border-radius: var(--vscode-cornerRadius-large, 8px); background: var(--vscode-input-background); }
+    .composer:focus-within { border-color: var(--vscode-focusBorder); }
+    textarea { display: block; width: 100%; min-height: 64px; max-height: 220px; resize: vertical; border: 0; padding: 10px 12px 4px; color: var(--vscode-input-foreground); background: transparent; line-height: 1.5; }
+    textarea:focus-visible { outline: none; }
+    .composer-tools { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px 10px; }
+    .modes { display: inline-flex; padding: 2px; background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background)); border: 1px solid var(--vscode-widget-border, transparent); border-radius: var(--radius); }
+    .modes button { min-width: 46px; padding: 2px 9px; border-radius: 4px; color: var(--vscode-descriptionForeground); background: transparent; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .modes button:hover { color: var(--vscode-foreground); }
+    .modes button[aria-pressed="true"] { color: var(--vscode-foreground); background: var(--vscode-list-activeSelectionBackground); }
+    .model-select { flex: 1; min-width: 0; width: 0; height: 26px; padding: 0 6px; border: 1px solid transparent; border-radius: 5px; color: var(--vscode-descriptionForeground); background: transparent; text-overflow: ellipsis; font-size: 12px; }
+    .model-select:hover, .model-select:focus { border-color: var(--vscode-widget-border); color: var(--vscode-foreground); background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background)); }
+    .send-buttons { display: flex; gap: 6px; flex: none; }
+    #send.primary { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border-radius: 6px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+    #send.primary:hover { background: var(--vscode-button-hoverBackground); }
+    #send.primary .codicon { width: 14px; height: 14px; }
+    .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0; padding: 0 8px 6px 10px; }
+    .composer-foot:has(.status:empty):has(.send-hint:empty) { display: none; }
+    .status { flex: 1; min-width: 0; min-height: 0; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status.error { white-space: normal; }
+    .status:empty { display: none; }
+    .status.error { color: var(--vscode-errorForeground); }
+    .send-hint { color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; }
+
     .banner { padding: 8px 10px; border-bottom: 1px solid var(--vscode-inputValidation-errorBorder); background: var(--vscode-inputValidation-errorBackground); font-size: 12px; }
     .banner strong { display: block; margin-bottom: 4px; }
     .banner button { margin-top: 6px; padding: 2px 8px; font-size: 12px; }
-    main { min-height: 0; overflow-y: auto; padding: 12px; }
-    .empty { max-width: 28rem; margin: 12vh auto 0; }
-    .empty h1 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
-    .empty p { margin: 0 0 14px; color: var(--vscode-descriptionForeground); }
-    .examples { display: grid; gap: 6px; }
-    .examples button { text-align: left; color: var(--vscode-foreground); background: transparent; border-color: var(--vscode-widget-border); }
-    .messages { display: grid; gap: 16px; }
-    .message { min-width: 0; }
-    .message .role { margin-bottom: 4px; color: var(--vscode-descriptionForeground); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-    .message.user { border-left: 2px solid var(--vscode-focusBorder); padding-left: 10px; }
-    .message pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-    .composer-wrap { padding: 8px 10px 10px; border-top: 1px solid var(--vscode-sideBarSectionHeader-border); background: var(--vscode-sideBar-background); }
-    .mode-warning { display: none; margin: 0 0 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
-    .composer { border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); background: var(--vscode-input-background); }
-    textarea { display: block; width: 100%; min-height: 70px; max-height: 220px; resize: vertical; border: 0; padding: 8px; color: var(--vscode-input-foreground); background: transparent; }
-    textarea:focus-visible { outline-offset: -1px; }
-    .composer-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 6px; }
-    .status { grid-column: 1 / -1; min-height: 0; color: var(--vscode-descriptionForeground); font-size: 12px; overflow-wrap: anywhere; }
-    .status:empty { display: none; }
-    .status.error { color: var(--vscode-errorForeground); }
-    .send-hint { grid-column: 1; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .send-buttons { grid-column: 2; display: flex; gap: 6px; }
-    .activity { display: grid; gap: 2px; margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--vscode-widget-border); background: var(--vscode-editor-inactiveSelectionBackground, transparent); font-size: 12px; }
+    .activity { display: grid; gap: 2px; margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--vscode-widget-border); border-radius: var(--radius); background: var(--vscode-editor-inactiveSelectionBackground, transparent); font-size: 12px; }
     .activity-row { display: flex; gap: 6px; align-items: baseline; color: var(--vscode-descriptionForeground); }
     .activity-row .name { color: var(--vscode-foreground); font-weight: 600; }
     .activity-row .risk { border: 1px solid var(--vscode-charts-yellow, #c4a000); padding: 0 4px; font-size: 10px; }
     .activity-row .state-ok { color: var(--vscode-testing-iconPassed, #73c991); }
     .activity-row .state-warn { color: var(--vscode-charts-yellow, #c4a000); }
     .activity-row .state-bad { color: var(--vscode-errorForeground); }
-    .approval { margin: 0 0 8px; padding: 10px; border: 1px solid var(--vscode-inputValidation-warningBorder); background: var(--vscode-inputValidation-warningBackground); }
+    .approval { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--vscode-inputValidation-warningBorder); border-radius: var(--radius); background: var(--vscode-inputValidation-warningBackground); }
     .approval strong { display: block; margin-bottom: 4px; }
     .approval p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
     .approval-actions { display: flex; gap: 6px; }
-    dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; border: 1px solid var(--vscode-widget-border); padding: 0; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); }
+
+    /* Dialogs share the composer's surface language. */
+    dialog { width: min(500px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; border: 1px solid var(--vscode-widget-border); border-radius: 8px; padding: 0; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); box-shadow: 0 8px 30px rgba(0,0,0,.35); }
     dialog::backdrop { background: rgba(0, 0, 0, .35); }
-    .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--vscode-widget-border); font-weight: 600; }
-    .dialog-head .icon-button { width: 28px; height: 28px; font-size: 14px; font-weight: 400; border-color: transparent; }
-    form { display: grid; gap: 10px; padding: 14px; }
-    label { display: grid; gap: 4px; }
+    .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 10px 12px 16px; border-bottom: 1px solid var(--vscode-widget-border); font-weight: 600; font-size: 13px; }
+    form { display: grid; gap: 12px; padding: 16px; }
+    label { display: grid; gap: 5px; }
     label span { color: var(--vscode-descriptionForeground); font-size: 12px; }
-    input, select { width: 100%; min-height: 28px; border: 1px solid var(--vscode-input-border, transparent); padding: 4px 6px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
+    input, select { width: 100%; min-height: 30px; border: 1px solid var(--vscode-input-border, transparent); border-radius: 5px; padding: 4px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
     .check { display: flex; align-items: center; gap: 8px; }
     .check input { width: auto; min-height: auto; }
     .hint { margin: -6px 0 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
-    .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+    .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
     .dialog-actions .spacer { flex: 1; }
-    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 10px; border: 1px solid var(--vscode-widget-border); border-radius: 12px; font-size: 12px; }
     .chip.active { border-color: var(--vscode-focusBorder); }
-    .chip button { padding: 0 5px; font-size: 11px; line-height: 18px; background: transparent; color: var(--vscode-foreground); border: 0; }
+    .chip button { padding: 0 5px; font-size: 11px; line-height: 18px; color: var(--vscode-foreground); }
     .chip button:hover { background: var(--vscode-toolbar-hoverBackground); }
     .section { border-top: 1px solid var(--vscode-widget-border); padding-top: 12px; margin-top: 4px; }
-    .section h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--vscode-descriptionForeground); text-transform: uppercase; letter-spacing: .04em; }
-    textarea.plain { min-height: 80px; max-height: none; border: 1px solid var(--vscode-input-border, transparent); background: var(--vscode-input-background); }
+    .section h2 { margin: 0 0 10px; font-size: 11px; font-weight: 600; color: var(--vscode-descriptionForeground); text-transform: uppercase; letter-spacing: .06em; }
+    textarea.plain { min-height: 80px; max-height: none; border: 1px solid var(--vscode-input-border, transparent); border-radius: 5px; background: var(--vscode-input-background); padding: 8px; }
+
+    /* History dialog rows. */
+    .sessions-list { display: grid; gap: 2px; padding: 8px; }
+    .session-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 8px 10px; border: 0; border-radius: 5px; cursor: pointer; }
+    .session-row:hover, .session-row:focus-visible { background: var(--vscode-list-hoverBackground); }
+    .session-row.active { background: var(--vscode-list-activeSelectionBackground); }
+    .session-row .name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-row.active .name { color: var(--vscode-list-activeSelectionForeground); }
+    .session-row .meta { color: var(--vscode-descriptionForeground); font-size: 11px; }
+    .session-row input { min-height: 26px; padding: 2px 8px; }
+    .session-row .actions { display: flex; gap: 2px; }
+    .session-row .actions button { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; color: var(--vscode-icon-foreground); border-radius: 4px; font-size: 12px; }
+    .session-row .actions button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    #sessions-dialog .dialog-actions { padding: 8px 12px 0; }
+    dialog .btn, dialog button:not(.icon-button):not(.chip button):not(.session-row .actions button) { border-radius: var(--radius); padding: 5px 12px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; }
+    dialog button:hover:not(.icon-button) { background: var(--vscode-button-hoverBackground); }
+    dialog button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+    dialog button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <div class="shell">
     <header class="toolbar">
-      <div class="modes" role="group" aria-label="Mode">
-        <button id="ask-mode" type="button" aria-pressed="true" title="${html(text.askHint)}">${html(text.ask)}</button>
-        <button id="agent-mode" type="button" aria-pressed="false" title="${html(text.agentHint)}">${html(text.agent)}</button>
-      </div>
-      <select id="model" class="model-select" aria-label="${html(text.modelLabel)}" title="${html(text.modelLabel)}"></select>
-      <button id="settings" class="icon-button" type="button" aria-label="${html(text.settingsTitle)}" title="${html(text.settingsTitle)}">⚙</button>
-    </header>
-    <div class="session-bar">
-      <button id="new-session" class="icon-button small" type="button" aria-label="${html(text.newConversation)}" title="${html(text.newConversation)}">＋</button>
-      <button id="session-title" class="session-title" type="button" data-placeholder="${html(text.newConversation)}" title="${html(text.history)}"></button>
+      <button id="session-title" class="session-title" type="button" title="${html(text.history)}"><span class="label" data-placeholder="${html(text.newConversation)}"></span>${icon("history")}</button>
       <input id="session-rename" type="text" maxlength="120" aria-label="${html(text.renameConversation)}" hidden>
-      <button id="rename-session" class="icon-button small" type="button" aria-label="${html(text.renameConversation)}" title="${html(text.renameConversation)}">✎</button>
-      <button id="delete-session" class="icon-button small" type="button" aria-label="${html(text.deleteConversation)}" title="${html(text.deleteConversation)}">🗑</button>
-    </div>
+      <button id="new-session" class="icon-button" type="button" aria-label="${html(text.newConversation)}" title="${html(text.newConversation)}">${icon("plus")}</button>
+      <button id="rename-session" class="icon-button" type="button" aria-label="${html(text.renameConversation)}" title="${html(text.renameConversation)}">${icon("edit")}</button>
+      <button id="delete-session" class="icon-button" type="button" aria-label="${html(text.deleteConversation)}" title="${html(text.deleteConversation)}">${icon("trash")}</button>
+      <button id="settings" class="icon-button" type="button" aria-label="${html(text.settingsTitle)}" title="${html(text.settingsTitle)}">${icon("gear")}</button>
+    </header>
     <div id="load-error" class="banner" hidden>
       <strong>${html(text.loadErrorTitle)}</strong>
       <span id="load-error-detail"></span>
@@ -161,36 +215,44 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     </div>
     <main id="scroll" tabindex="0" aria-label="Conversation">
       <section id="empty" class="empty">
+        <div class="empty-mark">${icon("sparkle")}</div>
         <h1>${html(text.emptyTitle)}</h1>
         <p>${html(text.emptyBody)}</p>
         <div class="examples">
           <button type="button" class="example">${html(text.exampleExplain)}</button>
           <button type="button" class="example">${html(text.exampleTests)}</button>
         </div>
-        <button id="open-config" type="button" class="secondary" style="margin-top: 14px; justify-self: start;">${html(text.configure)}</button>
+        <button id="open-config" type="button" class="link-button">${html(text.configure)}</button>
       </section>
       <section id="messages" class="messages" aria-live="polite"></section>
     </main>
     <footer class="composer-wrap">
       <section id="activity" class="activity" hidden aria-label="Agent activity"></section>
       <div id="approval-root"></div>
-      <p id="mode-warning" class="mode-warning"></p>
       <div class="composer">
         <textarea id="prompt" aria-label="${html(text.placeholderAsk)}" placeholder="${html(text.placeholderAsk)}"></textarea>
-        <div class="composer-actions">
-          <div id="status" class="status" role="status" aria-live="polite"></div>
-          <span id="send-hint" class="send-hint"></span>
+        <p id="mode-warning" class="mode-warning"></p>
+        <div class="composer-tools">
+          <div class="modes" role="group" aria-label="Mode">
+            <button id="ask-mode" type="button" aria-pressed="true" title="${html(text.askHint)}">${html(text.ask)}</button>
+            <button id="agent-mode" type="button" aria-pressed="false" title="${html(text.agentHint)}">${html(text.agent)}</button>
+          </div>
+          <select id="model" class="model-select" aria-label="${html(text.modelLabel)}" title="${html(text.modelLabel)}"></select>
           <div class="send-buttons">
             <button id="stop" class="secondary" type="button" hidden>${html(text.stop)}</button>
-            <button id="send" type="button">${html(text.send)}</button>
+            <button id="send" class="primary" type="button" aria-label="${html(text.send)}" title="${html(text.send)}">${icon("send")}</button>
           </div>
+        </div>
+        <div class="composer-foot">
+          <div id="status" class="status" role="status" aria-live="polite"></div>
+          <span id="send-hint" class="send-hint"></span>
         </div>
       </div>
     </footer>
   </div>
 
   <dialog id="provider-dialog" aria-labelledby="provider-title">
-    <div class="dialog-head"><span id="provider-title">${html(text.configure)}</span><button id="close-config" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
+    <div class="dialog-head"><span id="provider-title">${html(text.configure)}</span><button id="close-config" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">${icon("close")}</button></div>
     <form id="provider-form">
       <div id="profile-chips" class="chips"></div>
       <label><span>${html(text.profileName)}</span><input id="profile-name" required maxlength="40" autocomplete="off" placeholder="${html(text.profileNamePlaceholder)}"></label>
@@ -226,13 +288,13 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
   </dialog>
 
   <dialog id="sessions-dialog" aria-labelledby="sessions-title">
-    <div class="dialog-head"><span id="sessions-title">${html(text.sessionsTitle)}</span><button id="close-sessions" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
+    <div class="dialog-head"><span id="sessions-title">${html(text.sessionsTitle)}</span><button id="close-sessions" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">${icon("close")}</button></div>
     <div class="dialog-actions" style="padding: 10px 14px 0"><button id="sessions-new" class="secondary" type="button">＋ ${html(text.newConversation)}</button></div>
     <div id="sessions-list" class="sessions-list"></div>
   </dialog>
 
   <dialog id="settings-dialog" aria-labelledby="settings-title">
-    <div class="dialog-head"><span id="settings-title">${html(text.settingsTitle)}</span><button id="close-settings" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
+    <div class="dialog-head"><span id="settings-title">${html(text.settingsTitle)}</span><button id="close-settings" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">${icon("close")}</button></div>
     <form id="settings-form">
       <label><span>${html(text.defaultMode)}</span>
         <select id="setting-default-mode"><option value="ask">${html(text.ask)}</option><option value="agent">${html(text.agent)}</option></select>
@@ -311,7 +373,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       if (state.mode === "agent" && warning) state.mode = "ask";
       byId("ask-mode").setAttribute("aria-pressed", String(state.mode === "ask"));
       agent.setAttribute("aria-pressed", String(state.mode === "agent"));
-      const warningNode = byId("mode-warning"); warningNode.textContent = warning || (state.mode === "agent" ? labels.agentDisclosure : ""); warningNode.style.display = warning || state.mode === "agent" || agent.matches(":focus") ? "block" : "none";
+      const warningNode = byId("mode-warning"); warningNode.textContent = warning || (state.mode === "agent" ? labels.agentDisclosure : ""); warningNode.classList.toggle("warning", Boolean(warning)); warningNode.style.display = warning || state.mode === "agent" ? "block" : "none";
       prompt.placeholder = state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk;
       prompt.setAttribute("aria-label", prompt.placeholder);
       byId("send-hint").textContent = state.settings.sendKey === "enter" ? labels.sendHintEnter : labels.sendHintMod;
@@ -344,7 +406,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     }
     function renderSessions() {
       const title = byId("session-title");
-      title.textContent = state.activeSessionId ? state.activeTitle || "" : "";
+      title.querySelector(".label").textContent = state.activeSessionId ? state.activeTitle || "" : "";
       const list = byId("sessions-list");
       list.replaceChildren();
       const profileName = (id) => (state.profiles.find((p) => p.id === id) || {}).name || "";
@@ -480,6 +542,14 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     window.addEventListener("message", ({ data }) => {
       if (data.type === "state") { Object.assign(state, data); renderState(); }
       if ("sessionId" in data && data.sessionId && data.sessionId !== state.activeSessionId) return; // a run in another conversation
+      if (data.type === "focus") { byId("prompt").focus(); return; }
+      if (data.type === "insert-text") {
+        const prompt = byId("prompt");
+        prompt.value = (prompt.value ? prompt.value.replace(/ *$/, "") + "\\n" : "") + data.text;
+        prompt.focus();
+        prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+        return;
+      }
       if (data.type === "stream-start") { state.running = true; state.messages.push({ id: data.messageId, role: "assistant", content: "", createdAt: Date.now() }); byId("activity").replaceChildren(); byId("activity").hidden = true; renderState(); }
       if (data.type === "stream-delta") { const message = state.messages.find((item) => item.id === data.messageId); if (message) message.content = data.content; renderMessages(); }
       if (data.type === "stream-end") { state.running = false; renderState(); }

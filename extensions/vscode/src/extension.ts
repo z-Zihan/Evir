@@ -11,6 +11,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("evir.open", () => provider.reveal()),
     vscode.commands.registerCommand("evir.openInEditor", () => provider.openInEditor()),
     vscode.commands.registerCommand("evir.moveView", () => provider.moveView()),
+    vscode.commands.registerCommand("evir.addToChat", (uri?: vscode.Uri) =>
+      provider.addToChat(uri),
+    ),
+    vscode.commands.registerCommand("evir.focus", () => provider.focusComposer()),
     vscode.commands.registerCommand("evir.configureProvider", () => provider.openConfiguration()),
     vscode.commands.registerCommand("evir.selectProfile", () => provider.selectProfile()),
     vscode.commands.registerCommand("evir.settings", () => provider.openSettings()),

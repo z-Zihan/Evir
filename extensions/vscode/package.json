@@ -2,7 +2,7 @@
   "name": "evir",
   "displayName": "Evir — local-first AI agent (bring your own model)",
   "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "zZihan",
   "license": "MIT",
   "repository": {
@@ -52,7 +52,9 @@
     "onCommand:evir.feedback",
     "onCommand:evir.history",
     "onCommand:evir.renameConversation",
-    "onCommand:evir.deleteConversation"
+    "onCommand:evir.deleteConversation",
+    "onCommand:evir.addToChat",
+    "onCommand:evir.focus"
   ],
   "contributes": {
     "viewsContainers": {
@@ -139,6 +141,15 @@
         "command": "evir.deleteConversation",
         "title": "Evir: Delete Conversation",
         "icon": "$(trash)"
+      },
+      {
+        "command": "evir.addToChat",
+        "title": "Evir: Add to Chat",
+        "icon": "$(add)"
+      },
+      {
+        "command": "evir.focus",
+        "title": "Evir: Focus Input"
       }
     ],
     "menus": {
@@ -162,6 +173,32 @@
           "command": "evir.stop",
           "when": "view == evir.chatView && evir.isRunning",
           "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "evir.addToChat",
+          "when": "resourceScheme == file && editorHasSelection",
+          "group": "evir@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "evir.addToChat",
+          "when": "resourceScheme == file",
+          "group": "2_evir@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "evir.addToChat",
+          "when": "!explorerResourceIsRoot && resourceScheme == file",
+          "group": "5_evir@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "evir.focus"
         }
       ]
     },
@@ -219,7 +256,16 @@
           "description": "Show the Agent tool activity timeline above the composer."
         }
       }
-    }
+    },
+    "keybindings": [
+      {
+        "command": "evir.focus",
+        "key": "cmd+shift+y",
+        "mac": "cmd+shift+y",
+        "win": "ctrl+shift+y",
+        "linux": "ctrl+shift+y"
+      }
+    ]
   },
   "scripts": {
     "build": "node ./scripts/build.mjs",

@@ -1,16 +1,26 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
+import * as esbuild from "esbuild";
 
 const extensionPath = fileURLToPath(new URL("../", import.meta.url));
-const executablePath = fileURLToPath(
+// Use the pinned test build when present; otherwise any VS Code the developer points at
+// (EVIR_QA_CODE=/path/to/Code) or the regular installation — screenshots do not need the pin.
+const pinned = fileURLToPath(
   new URL(
     "../.vscode-test/vscode-darwin-arm64-1.132.0/Visual Studio Code.app/Contents/MacOS/Code",
     import.meta.url,
   ),
 );
+const installed =
+  process.platform === "darwin"
+    ? "/Applications/Visual Studio Code.app/Contents/MacOS/Code"
+    : undefined;
+const executablePath =
+  process.env.EVIR_QA_CODE ?? (existsSync(pinned) ? pinned : (installed ?? pinned));
 const workspacePath = fileURLToPath(new URL("../artifacts/visual-workspace/", import.meta.url));
 const outputPath = fileURLToPath(new URL("../artifacts/qa/", import.meta.url));
 const profilePath = await mkdtemp(path.join(os.tmpdir(), "evir-vscode-qa-"));
@@ -33,6 +43,36 @@ await writeFile(
     ...(process.env.EVIR_QA_LANG ? { "evir.language": process.env.EVIR_QA_LANG } : {}),
   }),
 );
+
+// Guard: the webview script lives inside a template literal, so a stray escape only shows up
+// at runtime inside VS Code. Compile the HTML module, parse its inline script, and fail in a
+// second instead of after the first 10 s locator timeout.
+{
+  const out = path.join(os.tmpdir(), `evir-qa-html-${process.pid}`);
+  await new Promise((resolve, reject) =>
+    esbuild
+      .build({
+        entryPoints: [
+          path.join(extensionPath, "src/webview-html.ts"),
+          path.join(extensionPath, "src/localization.ts"),
+        ],
+        bundle: true,
+        platform: "node",
+        format: "cjs",
+        external: ["vscode"],
+        outdir: out,
+        logLevel: "silent",
+      })
+      .then(resolve, reject),
+  );
+  const { webviewHtml } = await import(path.join(out, "webview-html.js"));
+  const { strings } = await import(path.join(out, "localization.js"));
+  const built = webviewHtml({ cspSource: "https://qa.invalid" }, strings());
+  const script = /<script nonce="[0-9a-f]+">([\s\S]*?)<\/script>/.exec(built)?.[1];
+  if (!script) throw new Error("webview HTML has no inline script");
+  new Function(script); // throws on syntax errors
+  await rm(out, { recursive: true, force: true });
+}
 
 const sampleFile = path.join(workspacePath, "src", "example.ts");
 await mkdir(path.dirname(sampleFile), { recursive: true });
@@ -372,7 +412,9 @@ try {
   if (fit.scrollWidth > fit.innerWidth || (fit.composerBottom ?? Infinity) > fit.innerHeight) {
     throw new Error(`Evir webview does not fit its viewport: ${JSON.stringify(fit)}`);
   }
-  if (focusedId !== "send") throw new Error(`Unexpected keyboard focus after prompt: ${focusedId}`);
+  // Composer order: prompt → mode toggles → model → send (Cline / Continue / VS Code layout).
+  if (focusedId !== "ask-mode")
+    throw new Error(`Unexpected keyboard focus after prompt: ${focusedId}`);
 
   process.stdout.write(
     `${JSON.stringify({ theme, fit, focusedId, approvalFocus, screenshots: outputPath }, null, 2)}\n`,
