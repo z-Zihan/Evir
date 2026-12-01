@@ -127,6 +127,16 @@ describe("MessageScroller rendering", () => {
 });
 
 describe("MessageScroller follow and jump", () => {
+  it("detaches when the reader jumps to the very top right after opening (previous top pre-set to 0)", async () => {
+    // scrollToBottom pre-sets lastScrollTopRef = 0 so its own frame never reads as "scrolled up";
+    // a user who then jumps to scrollTop 0 must still detach (0 < 0 would say no).
+    const { scroller, scrollTo } = renderScroller();
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+    pinLayout(scroller, { scrollTop: 0, scrollHeight: 2000, clientHeight: 400 });
+    fireEvent.scroll(scroller);
+    expect(screen.getByRole("button", { name: "chat.jumpToLatest" })).toBeTruthy();
+  });
+
   it("detaches on upward user scroll, shows the pill, and re-attaches on click", async () => {
     const { scroller, scrollTo } = renderScroller();
     await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
