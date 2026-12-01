@@ -99,6 +99,18 @@ export function ChatView({
   const [live, setLive] = useState<LiveState>(initialLive);
   const [draft, setDraft] = useState("");
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const scrollRef = useRef<HTMLElement>(null);
+  const stickToBottom = useRef(true);
+  // Follow new messages only while the reader is near the bottom; never yank someone who scrolled up.
+  const trackScroll = () => {
+    const element = scrollRef.current;
+    if (!element) return;
+    stickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+  };
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
+  }, [state.messages.length, live.streamText, live.activity.length]);
 
   useEffect(() => {
     const onHost = (event: Event) => {
@@ -175,9 +187,31 @@ export function ChatView({
   return (
     <div className="flex h-full flex-col">
       <Header state={state} labels={labels} actions={actions} />
+      {state.loadError && (
+        <div
+          id="load-error"
+          role="alert"
+          className="border-b border-danger bg-surface-subtle px-3 py-2 text-[12px]"
+        >
+          <strong className="mb-0.5 block text-foreground">{labels.loadErrorTitle}</strong>
+          <span className="text-muted">{labels.loadErrorBody}</span>
+          <div className="mt-1.5">
+            <button
+              id="reset-profiles"
+              type="button"
+              onClick={() => post({ type: "reset-profiles" })}
+              className="h-6 rounded border border-border bg-surface px-2 text-[11px] font-semibold text-danger hover:bg-surface-hover"
+            >
+              {labels.resetProfiles}
+            </button>
+          </div>
+        </div>
+      )}
 
       <main
         id="scroll"
+        ref={scrollRef}
+        onScroll={trackScroll}
         className="min-h-0 flex-1 overflow-y-auto"
         tabIndex={0}
         aria-label="Conversation"
@@ -422,29 +456,41 @@ function Activity({ rows }: { rows: ActivityRow[] }) {
         <div key={row.seq} className="activity-row flex items-baseline gap-1.5 text-muted">
           <span className="font-semibold text-foreground">{row.tool}</span>
           {row.risk && <span className="border border-warning px-1 text-[10px]">{row.risk}</span>}
-          <span
-            className={
-              row.kind === "tool-completed" || (row.kind === "approval-resolved" && row.approved)
-                ? "text-success"
-                : row.kind === "tool-failed"
-                  ? "text-danger"
-                  : undefined
-            }
-          >
-            {row.kind === "approval-waiting"
-              ? "…"
-              : row.kind === "tool-failed"
-                ? `failed: ${row.reason ?? ""}`
-                : row.kind === "approval-resolved"
-                  ? row.approved
-                    ? "approved"
-                    : "denied"
-                  : "done"}
-          </span>
+          <ActivityStatus kind={row.kind} approved={row.approved} reason={row.reason} />
         </div>
       ))}
     </section>
   );
+}
+
+/** Status label per activity event; tool-started is "running", never "done". */
+function ActivityStatus({
+  kind,
+  approved,
+  reason,
+}: {
+  kind: string;
+  approved?: boolean | undefined;
+  reason?: string | undefined;
+}) {
+  switch (kind) {
+    case "tool-started":
+      return <span className="text-muted">running…</span>;
+    case "approval-waiting":
+      return <span className="text-warning">waiting for approval…</span>;
+    case "approval-resolved":
+      return (
+        <span className={approved ? "text-success" : "text-muted"}>
+          {approved ? "approved" : "denied"}
+        </span>
+      );
+    case "tool-failed":
+      return <span className="text-danger">failed: {reason ?? ""}</span>;
+    case "verification":
+      return <span className="text-muted">checking…</span>;
+    default:
+      return <span className="text-success">done</span>;
+  }
 }
 
 function ApprovalCard({

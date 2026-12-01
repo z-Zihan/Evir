@@ -748,6 +748,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         );
       }
       if (controller.signal.aborted) await this.notice("info", text.stopped);
+      // The reply is persisted; push the settled state so the webview leaves its running state
+      // with the final transcript (stream-end alone only carries the id).
+      await this.sendState();
     } catch (error) {
       const stopped = controller.signal.aborted;
       await this.post({
@@ -758,6 +761,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       });
       if (stopped) await this.notice("info", text.stopped);
       else throw error;
+      await this.sendState();
     }
   }
 

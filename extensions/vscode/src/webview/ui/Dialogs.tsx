@@ -132,6 +132,7 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
       // Editing a non-active profile: the host attaches the full record. Otherwise edit the active one.
       const profile = message.profile ?? (editId ? undefined : state.config);
       setForm(formFrom(profile));
+      setApiKey(""); // never carry another profile's key into this form
       setDismissed(false);
       openDialog("provider-dialog");
     };
@@ -152,11 +153,42 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
     return () => window.removeEventListener("evir-host", onHost);
   }, []);
 
-  // First run: no provider yet → open once.
+  // First run: no provider yet → open once. Wait for the host's first state (ready handshake)
+  // so an existing configuration is not mistaken for "unconfigured" (empty form over real data).
+  const [hostReady, setHostReady] = useState(false);
   useEffect(() => {
-    if (!state.configured && !state.config && !dismissed && state.profiles.length === 0)
+    // `state` messages are consumed by the app root and not re-dispatched; listen to the channel.
+    const onMessage = (event: MessageEvent) => {
+      if ((event.data as { type?: string } | null)?.type === "state") setHostReady(true);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+  useEffect(() => {
+    if (!hostReady || dismissed || state.loadError) return;
+    if (!state.configured && !state.config && state.profiles.length === 0) {
+      setForm(formFrom(undefined));
       openDialog("provider-dialog");
-  }, [state.configured, state.config, state.profiles.length, dismissed]);
+    }
+  }, [
+    hostReady,
+    state.configured,
+    state.config,
+    state.profiles.length,
+    state.loadError,
+    dismissed,
+  ]);
+  // Opening via the header / settings / host `open-config` (no editId): edit the active profile.
+  useEffect(() => {
+    const onHost = (event: Event) => {
+      const message = (event as CustomEvent<{ type: string; editId?: string }>).detail;
+      if (message?.type !== "open-config" || message.editId) return;
+      setForm(formFrom(state.config));
+      setApiKey("");
+    };
+    window.addEventListener("evir-host", onHost);
+    return () => window.removeEventListener("evir-host", onHost);
+  }, [state.config]);
 
   const dialogEl = () => document.getElementById("provider-dialog") as HTMLDialogElement | null;
   const close = () => dialogEl()?.close();
@@ -446,6 +478,7 @@ export function SessionsDialog({ state, labels }: { state: State; labels: String
               dialog()?.close();
             }}
             onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return; // inner controls handle their own keys
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
                 post({ type: "select-session", id: session.id });
@@ -462,7 +495,11 @@ export function SessionsDialog({ state, labels }: { state: State; labels: String
                 {session.mode ? ` · ${session.mode === "agent" ? labels.agent : labels.ask}` : ""}
               </div>
             </div>
-            <div className="flex gap-0.5" onClick={(event) => event.stopPropagation()}>
+            <div
+              className="flex gap-0.5"
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
               <SessionRename session={session} labels={labels} />
               <TwoStepDelete
                 title={labels.deleteConversation}
