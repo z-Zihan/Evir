@@ -2,13 +2,14 @@
  * The main Evir view: header (conversation + actions), messages / empty state, composer.
  * Streaming, approvals and activity are driven by host messages (see useHostEvents).
  */
-import { History, Paperclip, Pencil, Plus, Send, Settings, Trash2 } from "lucide-react";
+import { History, Paperclip, Pencil, Plus, Send, Settings, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import type { Strings } from "../../localization";
 import type { HostMessage, PermissionLevel } from "../../types";
 import { openDialog } from "./Dialogs";
 import { post, type State } from "../main";
+import { Badge } from "@/components/ui/badge";
 import { Button, IconButton, SelectInline, SendButton, Textarea } from "./primitives";
 import {
   ActivityCards,
@@ -96,6 +97,9 @@ export function ChatView({
 }) {
   const [live, setLive] = useState<LiveState>(initialLive);
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<
+    Array<{ key: string; label: string; text: string }>
+  >([]);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
   const stickToBottom = useRef(true);
@@ -120,7 +124,17 @@ export function ChatView({
       )
         return;
       if (message.type === "insert-text") {
-        setDraft((previous) => (previous.trim() ? `${previous}\n` : "") + message.text);
+        if (message.attachment) {
+          // A file reference: shown as a removable chip instead of pasted into the text.
+          const attachment = message.attachment;
+          setAttachments((previous) =>
+            previous.some((item) => item.label === attachment.label)
+              ? previous
+              : [...previous, { key: crypto.randomUUID(), ...attachment }],
+          );
+        } else {
+          setDraft((previous) => (previous.trim() ? `${previous}\n` : "") + message.text);
+        }
         promptRef.current?.focus();
         return;
       }
@@ -157,10 +171,12 @@ export function ChatView({
   const agentBlocked = Boolean(disclosure);
 
   const submit = () => {
-    const text = draft.trim();
+    const prefix = attachments.map((item) => item.text.trim()).join("\n");
+    const text = [prefix, draft.trim()].filter(Boolean).join("\n\n");
     if (!text || state.running) return;
     actions.send(text, state.mode);
     setDraft("");
+    setAttachments([]);
   };
 
   const resolveApproval = (id: string) =>
@@ -288,6 +304,30 @@ export function ChatView({
         )}
 
         <div className="composer rounded-lg border border-border bg-surface focus-within:border-border-strong">
+          {attachments.length > 0 && (
+            <div id="attachments" className="flex flex-wrap gap-1.5 px-3 pt-2.5">
+              {attachments.map((item) => (
+                <Badge key={item.key} variant="secondary" className="gap-1 pr-1">
+                  <span className="max-w-40 truncate">{item.label}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={labels.removeAttachment}
+                    title={labels.removeAttachment}
+                    className="text-muted hover:text-foreground"
+                    onClick={() =>
+                      setAttachments((previous) =>
+                        previous.filter((entry) => entry.key !== item.key),
+                      )
+                    }
+                  >
+                    <X className="size-3" />
+                  </Button>
+                </Badge>
+              ))}
+            </div>
+          )}
           <Textarea
             ref={promptRef}
             id="prompt"

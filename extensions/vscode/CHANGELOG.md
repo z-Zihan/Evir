@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- **Assistant replies render as Markdown** (headings, lists, tables, blockquotes, fenced code with a language label and copy button, inline code). Links open in the browser through the host — the webview never navigates itself.
+- **Attachments show as chips.** Files added with 📎 or "Add File to Chat" appear as removable chips above the composer instead of `@path` text pasted into the input; they are prefixed to the message on send.
+- **Provider idle timeout.** A model that never answers (or stops mid-stream for 30 s) now ends the turn with "Provider stopped responding" instead of leaving the composer locked until Stop.
+
 ## 0.5.0
 
 - **The transcript now looks like the desktop app**, on the same components: assistant turns get the Evir role rail (avatar mark + "thinking" indicator while streaming), user turns are right-aligned capsules, tool calls are collapsible cards with status badges (running / awaiting approval / done / failed), approvals are alert-style cards. The empty state follows the desktop's `ChatEmptyState` (eyebrow, title, icon suggestion cards). All from the repo's `ai-elements` / shadcn layer — no element-level CSS.

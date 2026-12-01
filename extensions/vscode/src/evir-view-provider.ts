@@ -180,15 +180,28 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       },
     });
     if (!picked?.length) return;
-    const references = picked.map((uri) => `@${resourceReference(uri)}`).join(" ");
-    await this.insertText(`${references}\n`);
+    for (const uri of picked)
+      await this.attachReference({
+        label: resourceReference(uri),
+        text: `@${resourceReference(uri)}\n`,
+      });
   }
 
   /** Explorer / editor title bar: the file itself (Agent reads it on demand). */
   async addFileToChat(resource?: vscode.Uri): Promise<void> {
     const target = resource ?? vscode.window.activeTextEditor?.document.uri;
     if (!target) return;
-    await this.insertText(`@${resourceReference(target)}\n`);
+    await this.attachReference({
+      label: resourceReference(target),
+      text: `@${resourceReference(target)}\n`,
+    });
+  }
+
+  /** A file reference shown as a removable chip in the composer rather than pasted text. */
+  private async attachReference(attachment: { label: string; text: string }): Promise<void> {
+    await this.reveal();
+    await this.whenWebviewReady();
+    await this.post({ type: "insert-text", text: "", attachment });
   }
 
   /** Keyboard shortcut target: open the view and put the cursor in the composer. */
@@ -542,6 +555,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (message.type === "rename-session") await this.renameSession(message.id, message.title);
       if (message.type === "delete-session") await this.deleteSession(message.id);
       if (message.type === "attach") await this.attachFiles();
+      if (message.type === "open-link") {
+        // Only http(s) leaves the webview; the schema already rejects other schemes.
+        await vscode.env.openExternal(vscode.Uri.parse(message.url));
+      }
       if (message.type === "set-permission") {
         await this.conversationStore.setPermission(message.level);
         await this.sendState();

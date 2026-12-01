@@ -293,16 +293,69 @@ try {
   await contentFrame.locator("html").evaluate(() => {
     window.dispatchEvent(new MessageEvent("message", { data: { type: "state", messages: [] } }));
   });
+  // Outbound-message tap: the listener is registered once (idempotent), armed where asserted on.
+  const armTap = () =>
+    contentFrame.locator("html").evaluate(() => {
+      if (!window.__qaTapArmed) {
+        window.__qaTapArmed = true;
+        window.addEventListener("evir-qa-out", (event) => {
+          (window.__qaOut ??= []).push(event.detail);
+          if (event.detail.type === "error") (window.__qaErrors ??= []).push(event.detail);
+        });
+      }
+      window.__evirQaTap = true;
+      window.__qaOut = [];
+    });
+  // Attachments land as removable chips above the composer, not as pasted text.
+  await armTap();
+  await contentFrame.locator("html").evaluate(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "insert-text",
+          text: "",
+          attachment: { label: "src/example.ts", text: "@src/example.ts\n" },
+        },
+      }),
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "insert-text",
+          text: "",
+          attachment: { label: "README.md", text: "@README.md\n" },
+        },
+      }),
+    );
+  });
+  await contentFrame.locator("#attachments").waitFor({ state: "visible", timeout: 3000 });
+  if ((await contentFrame.locator("#attachments > *").count()) !== 2)
+    throw new Error("expected two attachment chips");
+  if ((await contentFrame.locator("#prompt").inputValue()) !== "")
+    throw new Error("attachments must not be pasted into the composer");
+  await contentFrame.locator("#attachments button[aria-label]").first().click();
+  if ((await contentFrame.locator("#attachments > *").count()) !== 1)
+    throw new Error("removing an attachment chip should leave one");
+  await contentFrame.locator("#prompt").fill("what does this file do?");
+  await contentFrame.locator("#send").click();
+  const sentWithAttachment = await contentFrame
+    .locator("html")
+    .evaluate(() => window.__qaOut.filter((m) => m.type === "send").map((m) => m.text));
+  if (
+    !sentWithAttachment[0]?.startsWith("@README.md") ||
+    !sentWithAttachment[0]?.endsWith("what does this file do?")
+  )
+    throw new Error(
+      "attachment text should prefix the message: " + JSON.stringify(sentWithAttachment),
+    );
+  await contentFrame.locator("#attachments").waitFor({ state: "hidden", timeout: 3000 });
+  await contentFrame.locator("html").evaluate(() => {
+    window.__qaOut = [];
+  });
+
   // Send key behaviour (from settings.json, see above). The UI mirrors outbound messages on
   // `evir-qa-out` when the tap is on.
-  await contentFrame.locator("html").evaluate(() => {
-    window.__evirQaTap = true;
-    window.__qaOut = [];
-    window.addEventListener("evir-qa-out", (event) => {
-      window.__qaOut.push(event.detail);
-      if (event.detail.type === "error") (window.__qaErrors ??= []).push(event.detail);
-    });
-  });
+  await armTap();
   const drained = async () =>
     contentFrame.locator("html").evaluate(() => {
       const out = window.__qaOut;
@@ -455,6 +508,13 @@ try {
   await contentFrame.locator(".approval").waitFor({ state: "visible" });
   await iframe.screenshot({ path: screenshotPath("evir-chat") });
   await page.screenshot({ path: screenshotPath("vscode-evir-chat-debug") });
+  // Assistant replies render as Markdown: inline code → <code>, list items → <li>.
+  const md = await contentFrame.locator("#messages").evaluate((root) => ({
+    code: root.querySelectorAll("code").length,
+    li: root.querySelectorAll("li").length,
+  }));
+  if (md.code < 1 || md.li < 2)
+    throw new Error("assistant reply should render as Markdown: " + JSON.stringify(md));
   await contentFrame.getByRole("button", { name: /Deny|拒绝/ }).click();
   // Back to a clean state for the layout/focus checks below.
   await contentFrame.locator("html").evaluate(() => {

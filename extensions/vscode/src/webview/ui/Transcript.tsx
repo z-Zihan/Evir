@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/components/ui/utils";
 
+import { Markdown } from "./Markdown";
+
 import type { Strings } from "../../localization";
 import type { ConversationMessage } from "../../types";
 
@@ -140,13 +142,19 @@ export function MessageRow({
         </div>
         <MessageContent
           className={cn(
-            "whitespace-pre-wrap text-[13px] leading-relaxed [overflow-wrap:anywhere]",
+            "[overflow-wrap:anywhere]",
             !isUser && "p-0",
             isTool &&
               "rounded-lg border border-border bg-surface-subtle px-3 py-2 font-mono text-[12px]",
           )}
         >
-          {message.content}
+          {isUser || isTool ? (
+            <span className="whitespace-pre-wrap text-[13px] leading-relaxed">
+              {message.content}
+            </span>
+          ) : (
+            <Markdown content={message.content} />
+          )}
           {streaming && message.content.length === 0 && (
             <span className="inline-block h-3.5 w-[2px] animate-pulse bg-foreground align-text-bottom" />
           )}
