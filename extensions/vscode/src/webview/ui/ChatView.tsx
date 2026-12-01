@@ -2,14 +2,14 @@
  * The main Evir view: header (conversation + actions), messages / empty state, composer.
  * Streaming, approvals and activity are driven by host messages (see useHostEvents).
  */
-import { History, Pencil, Plus, Settings, Sparkles, Trash2 } from "lucide-react";
+import { History, Paperclip, Pencil, Plus, Send, Settings, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import type { Strings } from "../../localization";
 import type { ConversationMessage, HostMessage, PermissionLevel } from "../../types";
 import { openDialog } from "./Dialogs";
 import { post, type State } from "../main";
-import { IconButton, SendButton } from "./primitives";
+import { Button, IconButton, SelectInline, SendButton, Textarea } from "./primitives";
 
 export interface Actions {
   send: (text: string, mode: "ask" | "agent") => void;
@@ -196,14 +196,15 @@ export function ChatView({
           <strong className="mb-0.5 block text-foreground">{labels.loadErrorTitle}</strong>
           <span className="text-muted">{labels.loadErrorBody}</span>
           <div className="mt-1.5">
-            <button
+            <Button
               id="reset-profiles"
               type="button"
+              variant="ghost-destructive"
+              size="sm"
               onClick={() => post({ type: "reset-profiles" })}
-              className="h-6 rounded border border-border bg-surface px-2 text-[11px] font-semibold text-danger hover:bg-surface-hover"
             >
               {labels.resetProfiles}
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -226,27 +227,31 @@ export function ChatView({
           <p className="max-w-72 text-[12px] text-muted">{labels.emptyBody}</p>
           <div className="mt-4 flex max-w-90 flex-wrap justify-center gap-1.5">
             {[labels.exampleExplain, labels.exampleTests].map((text) => (
-              <button
+              <Button
                 key={text}
                 type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-full font-normal"
                 onClick={() => {
                   setDraft(text);
                   promptRef.current?.focus();
                 }}
-                className="rounded-full border border-border px-2.5 py-1 text-[12px] text-foreground hover:border-border-strong hover:bg-surface-hover"
               >
                 {text}
-              </button>
+              </Button>
             ))}
           </div>
-          <button
+          <Button
             id="open-config"
             type="button"
+            variant="link"
+            size="sm"
+            className="mt-4"
             onClick={actions.openConfig}
-            className="mt-4 text-[12px] text-accent hover:underline"
           >
             {state.configured ? labels.manageModels : labels.configure}
-          </button>
+          </Button>
         </section>
         <div id="messages" className="messages flex flex-col gap-4 px-4 py-4" aria-live="polite">
           {messages.map((message) => (
@@ -297,7 +302,7 @@ export function ChatView({
         )}
 
         <div className="composer rounded-lg border border-border bg-surface focus-within:border-border-strong">
-          <textarea
+          <Textarea
             ref={promptRef}
             id="prompt"
             value={draft}
@@ -307,7 +312,7 @@ export function ChatView({
             rows={3}
             aria-label={state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk}
             placeholder={state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk}
-            className="block w-full resize-y bg-transparent px-3 pt-2.5 pb-1 text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted"
+            className="field-sizing-fixed block min-h-16 resize-y border-0 bg-transparent px-3 pt-2.5 pb-1 shadow-none focus-visible:ring-0"
           />
           <p
             id="mode-warning"
@@ -337,12 +342,13 @@ function Header({ state, labels, actions }: { state: State; labels: Strings; act
       id="toolbar"
       className="toolbar flex h-9 shrink-0 items-center gap-0.5 border-b border-border pl-2.5 pr-1.5"
     >
-      <button
+      <Button
         id="session-title"
         type="button"
+        variant="ghost"
         title={labels.history}
         onClick={() => openDialog("sessions-dialog")}
-        className="flex h-[26px] min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left hover:bg-surface-hover"
+        className="h-[26px] min-w-0 flex-1 justify-start gap-2 rounded-md px-1.5 text-left font-normal"
       >
         <span
           id="session-title-label"
@@ -352,7 +358,7 @@ function Header({ state, labels, actions }: { state: State; labels: Strings; act
           {state.activeTitle}
         </span>
         <History className="size-3.5 shrink-0 text-muted" />
-      </button>
+      </Button>
       <IconButton id="new-session" label={labels.newConversation} onClick={actions.newSession}>
         <Plus />
       </IconButton>
@@ -512,27 +518,29 @@ function ApprovalCard({
       </p>
       <div className="approval-actions flex gap-1.5">
         {/* Safe default: focus lands on Deny so Enter never approves by accident. */}
-        <button
+        <Button
           type="button"
+          variant="ghost-destructive"
+          size="sm"
           autoFocus
           onClick={() => {
             post({ type: "deny", requestId: approval.requestId });
             onResolved(approval.requestId);
           }}
-          className="h-7 rounded-md px-2.5 text-[11.5px] font-semibold text-muted hover:bg-surface-hover hover:text-danger"
         >
           {labels.deny}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="primary"
+          size="sm"
           onClick={() => {
             post({ type: "approve", requestId: approval.requestId });
             onResolved(approval.requestId);
           }}
-          className="h-7 rounded-md bg-primary px-2.5 text-[11.5px] font-semibold text-primary-fg hover:bg-primary-hover"
         >
           {labels.approve}
-        </button>
+        </Button>
       </div>
     </section>
   );
@@ -556,68 +564,67 @@ function ComposerTools({
   const attach = () => post({ type: "attach" });
   return (
     <div className="composer-tools flex flex-wrap items-center gap-1.5 px-2 pb-1.5 pt-1">
-      <button
-        id="attach"
-        type="button"
-        title={labels.attachFile}
-        aria-label={labels.attachFile}
-        onClick={attach}
-        className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground"
-      >
-        <span aria-hidden>📎</span>
-      </button>
+      <IconButton id="attach" label={labels.attachFile} onClick={attach}>
+        <Paperclip className="size-4" />
+      </IconButton>
       <div
         id="modes"
         role="group"
         aria-label="Mode"
         className="inline-flex items-center gap-0.5 rounded-lg bg-surface-hover p-0.5"
       >
-        <button
+        <Button
           id="ask-mode"
           type="button"
+          variant="ghost"
+          size="sm"
           aria-pressed={state.mode === "ask"}
           title={labels.askHint}
           onClick={() => actions.setMode("ask")}
-          className="inline-flex h-7 items-center rounded-md px-2.5 text-[12px] font-medium text-muted hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-sm"
+          className="text-muted aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-sm"
         >
           {labels.ask}
-        </button>
-        <button
+        </Button>
+        <Button
           id="agent-mode"
           type="button"
+          variant="ghost"
+          size="sm"
           aria-pressed={state.mode === "agent"}
           title={labels.agentHint}
           disabled={agentBlocked}
           onClick={() => actions.setMode("agent")}
-          className="inline-flex h-7 items-center rounded-md px-2.5 text-[12px] font-medium text-muted hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-sm disabled:opacity-50"
+          className="text-muted aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-sm"
         >
           {labels.agent}
-        </button>
+        </Button>
       </div>
-      <select
+      <SelectInline
         id="permission"
         value={state.permission}
         data-level={state.permission}
         disabled={state.mode !== "agent" || state.running}
+        aria-label={state.mode === "agent" ? labels.permissionLabel : labels.permissionNeedsAgent}
         title={state.mode === "agent" ? labels.permissionLabel : labels.permissionNeedsAgent}
         onChange={(event) => actions.setPermission(event.target.value as PermissionLevel)}
-        className="h-6 max-w-28 rounded-md border border-transparent bg-transparent px-1.5 text-[11px] text-muted hover:border-border hover:text-foreground disabled:opacity-50 data-[level=auto-write]:text-warning"
+        className="max-w-28 text-[11px] data-[level=auto-write]:text-warning"
       >
         <option value="ask-each">{labels.permissionAskEach}</option>
         <option value="auto-write">{labels.permissionAutoWrite}</option>
         <option value="read-only">{labels.permissionReadOnly}</option>
-      </select>
+      </SelectInline>
       <div className="ml-auto flex gap-1.5">
         {/* Both stay in the DOM (hidden swaps them) so layout/QA geometry is stable while running. */}
-        <button
+        <Button
           id="stop"
           type="button"
+          variant="secondary"
+          size="sm"
           hidden={!state.running}
           onClick={() => post({ type: "stop" })}
-          className="h-7 rounded-md border border-border bg-surface px-2.5 text-[11.5px] font-semibold text-foreground hover:bg-surface-hover"
         >
           {labels.stop}
-        </button>
+        </Button>
         <SendButton
           id="send"
           hidden={state.running}
@@ -626,13 +633,13 @@ function ComposerTools({
           disabled={!canSend}
           onClick={onSend}
         >
-          <svg viewBox="0 0 18 18" width="14" height="14" fill="currentColor" aria-hidden>
-            <path d="M3 3.5l12 5.5-12 5.5 2-5.5-2-5.5zm2.4 6.3l-.9 2.6 7.6-3.4H5.4zM4.5 5.6l.9 2.6h6.7l-7.6-2.6z" />
-          </svg>
+          <Send className="size-3.5" />
         </SendButton>
       </div>
-      <select
+      <SelectInline
         id="model"
+        aria-label={labels.modelLabel}
+        className="order-5 w-full truncate"
         value={
           state.activeProfileId && state.profiles.some((p) => p.id === state.activeProfileId)
             ? state.activeProfileId
@@ -642,9 +649,6 @@ function ComposerTools({
           if (event.target.value === "__manage__") actions.openConfig();
           else actions.selectProfile(event.target.value);
         }}
-        aria-label={labels.modelLabel}
-        title={labels.modelLabel}
-        className="order-5 h-6 w-full truncate rounded-md border border-transparent bg-transparent px-1.5 text-[11px] text-muted hover:border-border hover:text-foreground"
       >
         {state.profiles.map((profile) => (
           <option key={profile.id} value={profile.id}>
@@ -652,7 +656,7 @@ function ComposerTools({
           </option>
         ))}
         <option value="__manage__">{labels.manageModels}</option>
-      </select>
+      </SelectInline>
     </div>
   );
 }

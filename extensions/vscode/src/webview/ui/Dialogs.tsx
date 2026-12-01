@@ -3,12 +3,14 @@
  * <dialog> elements — VS Code users expect the modal focus trap, and the QA harness relies on the
  * ids — but their contents are React so the forms share the shadcn primitives with the rest.
  */
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Pencil, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import type { Strings } from "../../localization";
 import type { ProviderDraft, ProviderConfig } from "../../types";
 import { post, type State } from "../main";
+import { Button, Checkbox, Field, Input, Select, Textarea, TwoStepDelete } from "./primitives";
 
 const PROTOCOLS: Array<{ id: ProviderConfig["protocolId"]; label: string }> = [
   { id: "openai-compatible-chat", label: "OpenAI-compatible Chat" },
@@ -54,25 +56,23 @@ function DialogShell({
     >
       <div className="flex items-center justify-between border-b border-border py-2.5 pl-4 pr-2.5 text-[13px] font-semibold">
         <span id={titleId}>{title}</span>
-        <button
+        <Button
           id={closeId}
           type="button"
+          variant="ghost"
+          size="icon-sm"
           aria-label="Close"
           title="Close"
           onClick={onClose}
-          className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground"
+          className="text-muted hover:text-foreground"
         >
           <X className="size-4" />
-        </button>
+        </Button>
       </div>
       {children}
     </dialog>
   );
 }
-
-const inputClass =
-  "h-7 w-full rounded-md border border-border bg-surface px-2 text-[12.5px] text-foreground outline-none placeholder:text-muted focus:border-border-strong";
-const labelClass = "grid gap-1";
 
 // ---------- Provider profiles ----------
 
@@ -238,25 +238,26 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
         {state.profiles.length >= 2 && (
           <div id="profile-chips" className="flex flex-wrap gap-1.5">
             {state.profiles.map((profile) => (
-              <span
+              <Badge
                 key={profile.id}
-                className={
-                  "inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-2.5 pr-1 text-[12px]" +
-                  (profile.id === form.id ? " border-border-strong" : " border-border")
-                }
+                variant={profile.id === form.id ? "default" : "outline"}
+                className="gap-1 pr-1"
               >
                 <span>
                   {profile.name}
                   {profile.id === state.activeProfileId ? ` (${labels.activeProfile})` : ""}
                 </span>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   title={labels.configure}
+                  aria-label={labels.configure}
                   onClick={() => editFromList(profile.id)}
-                  className="rounded p-0.5 text-muted hover:bg-surface-hover hover:text-foreground"
+                  className="text-muted hover:text-foreground"
                 >
                   <Pencil className="size-3" />
-                </button>
+                </Button>
                 <TwoStepDelete
                   title={labels.deleteProfile}
                   onConfirm={() => {
@@ -264,13 +265,12 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
                     pick(undefined);
                   }}
                 />
-              </span>
+              </Badge>
             ))}
           </div>
         )}
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.profileName}</span>
-          <input
+        <Field caption={labels.profileName} htmlFor="profile-name">
+          <Input
             id="profile-name"
             required
             maxLength={40}
@@ -278,64 +278,54 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
             placeholder={labels.profileNamePlaceholder}
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
-            className={inputClass}
           />
-        </label>
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.protocol}</span>
-          <select
+        </Field>
+        <Field caption={labels.protocol} htmlFor="protocol">
+          <Select
             id="protocol"
             value={form.protocolId}
             onChange={(e) =>
               setForm({ ...form, protocolId: e.target.value as ProviderForm["protocolId"] })
             }
-            className={inputClass}
           >
             {PROTOCOLS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
             ))}
-          </select>
-        </label>
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.baseUrl}</span>
-          <input
+          </Select>
+        </Field>
+        <Field caption={labels.baseUrl} htmlFor="base-url">
+          <Input
             id="base-url"
             type="url"
             required
             value={form.baseUrl}
             onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-            className={inputClass}
           />
-        </label>
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.model}</span>
-          <input
+        </Field>
+        <Field caption={labels.model} htmlFor="model-input">
+          <Input
             id="model-input"
             required
             autoComplete="off"
             value={form.modelId}
             onChange={(e) => setForm({ ...form, modelId: e.target.value })}
-            className={inputClass}
           />
-        </label>
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.apiKey}</span>
-          <input
+        </Field>
+        <Field caption={labels.apiKey} htmlFor="api-key">
+          <Input
             id="api-key"
             type="password"
             autoComplete="off"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            className={inputClass}
           />
-        </label>
+        </Field>
         <p className="-mt-1 text-[11px] text-muted">{labels.apiKeyHint}</p>
         <div className="grid grid-cols-2 gap-2.5">
-          <label className={labelClass}>
-            <span className="text-[12px] text-muted">{labels.reasoning}</span>
-            <select
+          <Field caption={labels.reasoning} htmlFor="reasoning">
+            <Select
               id="reasoning"
               value={form.reasoningEffort}
               onChange={(e) =>
@@ -344,17 +334,15 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
                   reasoningEffort: e.target.value as ProviderForm["reasoningEffort"],
                 })
               }
-              className={inputClass}
             >
               <option value="off">{labels.reasoningOff}</option>
               <option value="low">{labels.reasoningLow}</option>
               <option value="medium">{labels.reasoningMedium}</option>
               <option value="high">{labels.reasoningHigh}</option>
-            </select>
-          </label>
-          <label className={labelClass}>
-            <span className="text-[12px] text-muted">{labels.temperature}</span>
-            <input
+            </Select>
+          </Field>
+          <Field caption={labels.temperature} htmlFor="temperature">
+            <Input
               id="temperature"
               type="number"
               min="0"
@@ -363,79 +351,52 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
               placeholder="—"
               value={form.temperature}
               onChange={(e) => setForm({ ...form, temperature: e.target.value })}
-              className={inputClass}
             />
-          </label>
+          </Field>
         </div>
         <label className="flex items-center gap-2 text-[12.5px]">
-          <input
+          <Checkbox
             id="tool-calling"
-            type="checkbox"
+            aria-label={labels.toolCalling}
             checked={form.toolCalling}
-            onChange={(e) => setForm({ ...form, toolCalling: e.target.checked })}
-            className="accent-primary"
+            onCheckedChange={(checked) => setForm({ ...form, toolCalling: Boolean(checked) })}
           />
           {labels.toolCalling}
         </label>
         <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
-          <button
+          <Button
             id="test-provider"
             type="button"
+            variant="ghost"
+            size="sm"
+            className="mr-auto text-muted"
             onClick={() => {
               if (formRef.current?.reportValidity())
                 post({ type: "test-provider", config: draftFrom(form, false), apiKey });
             }}
-            className="mr-auto text-[12px] text-muted hover:text-foreground"
           >
             {labels.test}
-          </button>
+          </Button>
           {form.id && (
-            <button
+            <Button
               id="save-as-new"
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => submit(true)}
-              className="h-7 rounded-md border border-border bg-surface px-2.5 text-[11.5px] font-semibold hover:bg-surface-hover"
             >
               {labels.saveAsNew}
-            </button>
+            </Button>
           )}
-          <button
-            id="cancel-config"
-            type="button"
-            onClick={close}
-            className="h-7 rounded-md border border-border bg-surface px-2.5 text-[11.5px] font-semibold hover:bg-surface-hover"
-          >
+          <Button id="cancel-config" type="button" variant="secondary" size="sm" onClick={close}>
             {labels.cancel}
-          </button>
-          <button
-            type="submit"
-            className="h-7 rounded-md bg-primary px-2.5 text-[11.5px] font-semibold text-primary-fg hover:bg-primary-hover"
-          >
+          </Button>
+          <Button type="submit" variant="primary" size="sm">
             {labels.save}
-          </button>
+          </Button>
         </div>
       </form>
     </DialogShell>
-  );
-}
-
-/** Click once to arm, click again within 2.5 s to confirm (same as the HTML version). */
-function TwoStepDelete({ title, onConfirm }: { title: string; onConfirm: () => void }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), 2500);
-    return () => clearTimeout(timer);
-  }, [armed]);
-  return (
-    <button
-      type="button"
-      title={title}
-      onClick={() => (armed ? onConfirm() : setArmed(true))}
-      className="rounded p-0.5 text-muted hover:bg-surface-hover hover:text-foreground"
-    >
-      {armed ? "?" : <Trash2 className="size-3" />}
-    </button>
   );
 }
 
@@ -452,18 +413,19 @@ export function SessionsDialog({ state, labels }: { state: State; labels: String
       onClose={() => dialog()?.close()}
     >
       <div className="px-3 pt-2.5">
-        <button
+        <Button
           id="sessions-new"
           type="button"
+          variant="secondary"
+          size="sm"
           onClick={() => {
             post({ type: "new-session" });
             dialog()?.close();
           }}
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2.5 text-[12px] font-medium hover:bg-surface-hover"
         >
           <Plus className="size-3.5" />
           {labels.newConversation}
-        </button>
+        </Button>
       </div>
       <div id="sessions-list" className="grid gap-0.5 p-2">
         {state.sessions.map((session) => (
@@ -524,21 +486,24 @@ function SessionRename({
   const [value, setValue] = useState(session.title);
   if (!editing) {
     return (
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         title={labels.renameConversation}
+        aria-label={labels.renameConversation}
         onClick={() => {
           setValue(session.title);
           setEditing(true);
         }}
-        className="rounded p-0.5 text-muted hover:bg-surface-hover hover:text-foreground"
+        className="text-muted hover:text-foreground"
       >
         <Pencil className="size-3" />
-      </button>
+      </Button>
     );
   }
   return (
-    <input
+    <Input
       autoFocus
       value={value}
       maxLength={120}
@@ -553,7 +518,7 @@ function SessionRename({
       }}
       onBlur={() => setEditing(false)}
       aria-label={labels.renameConversation}
-      className="h-6 w-28 rounded border border-border bg-surface px-1 text-[12px] outline-none"
+      className="h-7 w-28 text-[12px]"
     />
   );
 }
@@ -591,47 +556,40 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
       wide
     >
       <form id="settings-form" className="grid gap-2.5 p-4" onSubmit={(e) => e.preventDefault()}>
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.defaultMode}</span>
-          <select
+        <Field caption={labels.defaultMode} htmlFor="setting-default-mode">
+          <Select
             id="setting-default-mode"
             value={state.settings.defaultMode}
             onChange={(e) => update("evir.defaultMode", e.target.value)}
-            className={inputClass}
           >
             <option value="ask">{labels.ask}</option>
             <option value="agent">{labels.agent}</option>
-          </select>
-        </label>
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.languageLabel}</span>
-          <select
+          </Select>
+        </Field>
+        <Field caption={labels.languageLabel} htmlFor="setting-language">
+          <Select
             id="setting-language"
             value={state.settings.language}
             onChange={(e) => update("evir.language", e.target.value)}
-            className={inputClass}
           >
             <option value="auto">{labels.languageAuto}</option>
             <option value="en">English</option>
             <option value="zh">中文</option>
-          </select>
-        </label>
-        <label className={labelClass}>
-          <span className="text-[12px] text-muted">{labels.sendKey}</span>
-          <select
+          </Select>
+        </Field>
+        <Field caption={labels.sendKey} htmlFor="setting-send-key">
+          <Select
             id="setting-send-key"
             value={state.settings.sendKey}
             onChange={(e) => update("evir.sendKey", e.target.value)}
-            className={inputClass}
           >
             <option value="mod+enter">{labels.sendKeyMod}</option>
             <option value="enter">{labels.sendKeyEnter}</option>
-          </select>
-        </label>
+          </Select>
+        </Field>
         <div className="grid grid-cols-2 gap-2.5">
-          <label className={labelClass}>
-            <span className="text-[12px] text-muted">{labels.maxSteps}</span>
-            <input
+          <Field caption={labels.maxSteps} htmlFor="setting-max-steps">
+            <Input
               id="setting-max-steps"
               type="number"
               min="1"
@@ -639,56 +597,54 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
               step="1"
               value={state.settings.maxSteps}
               onChange={(e) => update("evir.agent.maxSteps", Number(e.target.value) || 10)}
-              className={inputClass}
             />
-          </label>
+          </Field>
           <label className="flex items-center gap-2 self-end pb-1 text-[12.5px]">
-            <input
+            <Checkbox
               id="setting-show-activity"
-              type="checkbox"
+              aria-label={labels.showActivity}
               checked={state.settings.showActivity}
-              onChange={(e) => update("evir.agent.showActivity", e.target.checked)}
-              className="accent-primary"
+              onCheckedChange={(checked) => update("evir.agent.showActivity", Boolean(checked))}
             />
             {labels.showActivity}
           </label>
         </div>
-        <div className="mt-1 border-t border-border pt-3">
+        <section className="mt-1 border-t border-border pt-3">
           <h2 className="mb-2 text-[11px] font-semibold tracking-wide text-muted uppercase">
             {labels.feedback}
           </h2>
           <div className="grid gap-1.5">
-            <input
+            <Input
               id="fb-title"
               type="text"
               maxLength={120}
               placeholder={labels.feedbackTitlePlaceholder}
               value={fbTitle}
               onChange={(e) => setFbTitle(e.target.value)}
-              className={inputClass}
             />
-            <textarea
+            <Textarea
               id="fb-body"
               rows={4}
               placeholder={labels.feedbackBodyPlaceholder}
               value={fbBody}
               onChange={(e) => setFbBody(e.target.value)}
-              className="w-full rounded-md border border-border bg-surface p-2 text-[12.5px] outline-none placeholder:text-muted focus:border-border-strong"
+              className="field-sizing-fixed min-h-20 resize-y"
             />
             <label className="flex items-center gap-2 text-[12.5px]">
-              <input
+              <Checkbox
                 id="fb-diag"
-                type="checkbox"
+                aria-label={labels.feedbackDiagnostics}
                 checked={fbDiag}
-                onChange={(e) => setFbDiag(e.target.checked)}
-                className="accent-primary"
+                onCheckedChange={(checked) => setFbDiag(Boolean(checked))}
               />
               {labels.feedbackDiagnostics}
             </label>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
+              <Button
                 id="fb-submit"
                 type="button"
+                variant="secondary"
+                size="sm"
                 disabled={fbBusy}
                 onClick={() => {
                   const title = fbTitle.trim();
@@ -700,52 +656,56 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
                   post({ type: "feedback", title, body: fbBody, includeDiagnostics: fbDiag });
                   setTimeout(() => setFbBusy(false), 8000);
                 }}
-                className="h-7 rounded-md border border-border bg-surface px-2.5 text-[11.5px] font-semibold hover:bg-surface-hover disabled:opacity-50"
               >
                 {hasToken ? labels.feedbackSubmit : labels.feedbackBrowser}
-              </button>
-              <input
+              </Button>
+              <Input
                 id="fb-token"
                 type="password"
                 placeholder={labels.feedbackToken}
                 value={fbToken}
                 onChange={(e) => setFbToken(e.target.value)}
-                className={inputClass + " min-w-30 flex-1"}
+                className="min-w-30 flex-1"
               />
-              <button
+              <Button
                 id="fb-token-save"
                 type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted"
                 onClick={() => {
                   if (fbToken.trim()) post({ type: "feedback-token", token: fbToken.trim() });
                 }}
-                className="text-[12px] text-muted hover:text-foreground"
               >
                 {labels.save}
-              </button>
-              <button
+              </Button>
+              <Button
                 id="fb-token-clear"
                 type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted"
                 onClick={() => post({ type: "feedback-token", token: "" })}
-                className="text-[12px] text-muted hover:text-foreground"
               >
                 {labels.clear}
-              </button>
+              </Button>
             </div>
             <p id="fb-hint" className="text-[11px] text-muted">
               {hasToken ? `${labels.feedbackHasToken} ` : ""}
               {labels.feedbackTokenHint}
             </p>
           </div>
-        </div>
+        </section>
         <div className="flex justify-end">
-          <button
+          <Button
             id="settings-done"
             type="button"
+            variant="primary"
+            size="sm"
             onClick={() => dialog()?.close()}
-            className="h-7 rounded-md bg-primary px-2.5 text-[11.5px] font-semibold text-primary-fg hover:bg-primary-hover"
           >
             {labels.done}
-          </button>
+          </Button>
         </div>
       </form>
     </DialogShell>
