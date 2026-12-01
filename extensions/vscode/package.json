@@ -53,8 +53,9 @@
     "onCommand:evir.history",
     "onCommand:evir.renameConversation",
     "onCommand:evir.deleteConversation",
-    "onCommand:evir.addToChat",
-    "onCommand:evir.focus"
+    "onCommand:evir.focus",
+    "onCommand:evir.addSelectionToChat",
+    "onCommand:evir.addFileToChat"
   ],
   "contributes": {
     "viewsContainers": {
@@ -143,13 +144,17 @@
         "icon": "$(trash)"
       },
       {
-        "command": "evir.addToChat",
-        "title": "Evir: Add to Chat",
-        "icon": "$(add)"
-      },
-      {
         "command": "evir.focus",
         "title": "Evir: Focus Input"
+      },
+      {
+        "command": "evir.addSelectionToChat",
+        "title": "Evir: Add Selection to Chat"
+      },
+      {
+        "command": "evir.addFileToChat",
+        "title": "Evir: Add File to Chat",
+        "icon": "$(add)"
       }
     ],
     "menus": {
@@ -177,22 +182,22 @@
       ],
       "editor/context": [
         {
-          "command": "evir.addToChat",
-          "when": "resourceScheme == file && editorHasSelection",
+          "command": "evir.addSelectionToChat",
+          "when": "editorHasSelection && resourceScheme == file",
           "group": "evir@1"
         }
       ],
       "editor/title/context": [
         {
-          "command": "evir.addToChat",
+          "command": "evir.addFileToChat",
           "when": "resourceScheme == file",
           "group": "2_evir@1"
         }
       ],
       "explorer/context": [
         {
-          "command": "evir.addToChat",
-          "when": "!explorerResourceIsRoot && resourceScheme == file",
+          "command": "evir.addFileToChat",
+          "when": "!explorerResourceIsRoot && !explorerResourceIsFolder && resourceScheme == file",
           "group": "5_evir@1"
         }
       ],

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { enterAction, formatSelectionReference } from "../src/composer-reference";
+import { displayReference, enterAction, formatSelectionReference } from "../src/composer-reference";
 
 describe("addToChat reference", () => {
   it("formats a short selection as path:line plus a fenced snippet", () => {
@@ -42,5 +42,19 @@ describe("composer Enter behaviour", () => {
   it("never sends while an IME composition is in progress", () => {
     expect(enterAction({ ...base, isComposing: true })).toBe("ignore");
     expect(enterAction({ ...base, modKey: true, isComposing: true })).toBe("ignore");
+  });
+});
+
+describe("resource reference", () => {
+  it("uses the (root-qualified) relative path for files", () => {
+    expect(displayReference("file", "file:///w/a.ts", () => "w/a.ts")).toBe("w/a.ts");
+  });
+  it("keeps the full URI for non-file resources so the scheme is not lost", () => {
+    expect(displayReference("untitled", "untitled:Untitled-1", () => "x")).toBe(
+      "untitled:Untitled-1",
+    );
+    expect(
+      displayReference("vscode-notebook-cell", "vscode-notebook-cell:/a.ipynb#ch1", () => "x"),
+    ).toBe("vscode-notebook-cell:/a.ipynb#ch1");
   });
 });

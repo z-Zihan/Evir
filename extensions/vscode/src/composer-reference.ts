@@ -30,3 +30,12 @@ export function enterAction(input: {
   if (input.sendKey === "mod+enter") return "newline";
   return input.shiftKey ? "newline" : "send";
 }
+
+/**
+ * Reference text for a workspace resource: root-relative in multi-root workspaces (two
+ * `src/a.ts` must not collide), the full URI for anything that is not a `file` resource
+ * (untitled, notebook cells, virtual documents) so the scheme survives.
+ */
+export function displayReference(scheme: string, uri: string, relativePath: () => string): string {
+  return scheme === "file" ? relativePath() : uri;
+}

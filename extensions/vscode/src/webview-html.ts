@@ -119,7 +119,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .composer { border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); border-radius: var(--vscode-cornerRadius-large, 8px); background: var(--vscode-input-background); }
     .composer:focus-within { border-color: var(--vscode-focusBorder); }
     textarea { display: block; width: 100%; min-height: 64px; max-height: 220px; resize: vertical; border: 0; padding: 10px 12px 4px; color: var(--vscode-input-foreground); background: transparent; line-height: 1.5; }
-    textarea:focus-visible { outline: none; }
+    .composer textarea:focus-visible { outline: none; }
     .composer-tools { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px 10px; }
     .modes { display: inline-flex; padding: 2px; background: var(--vscode-dropdown-background, var(--vscode-editorWidget-background)); border: 1px solid var(--vscode-widget-border, transparent); border-radius: var(--radius); }
     .modes button { min-width: 46px; padding: 2px 9px; border-radius: 4px; color: var(--vscode-descriptionForeground); background: transparent; font-size: 12px; font-weight: 500; cursor: pointer; }

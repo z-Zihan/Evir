@@ -3,7 +3,7 @@
 ## 0.3.2
 
 - **Cleaner view, aligned with how Cline / Continue / VS Code's own chat are laid out.** The header is one quiet line (conversation name + actions); mode switch and model picker moved into the composer's bottom toolbar; the empty state is centred with prompt chips; icons are proper Codicon-style SVGs instead of emoji; the composer is a single rounded card that highlights on focus.
-- **Add to Evir from anywhere** — right-click a selection or a file in the editor, or a file in the Explorer, to put a reference (`path:line` + snippet, or `@path`) into the composer without sending; also on the editor title bar. `Cmd/Ctrl+Shift+Y` focuses the composer.
+- **Add to Evir from anywhere** — right-click a selection in the editor (**Add Selection to Chat**: `path:line` + snippet), or a file in the editor title bar / Explorer (**Add File to Chat**: `@path`, root-qualified in multi-root workspaces) to put a reference into the composer without sending. `Cmd/Ctrl+Shift+Y` focuses the composer.
 - **Enter sends by default** (Shift+Enter for a newline, ⌘/Ctrl+Enter always sends); `evir.sendKey: "mod+enter"` keeps the old behaviour. The Enter that confirms an IME candidate never sends — Chinese/Japanese input no longer submits half a sentence.
 - QA script can use the installed VS Code (`EVIR_QA_CODE`) instead of the pinned 300 MB test build.
 
