@@ -337,7 +337,7 @@ describe("AgentRunner permission levels", () => {
       Promise.resolve(turns.shift() ?? turn({ content: "Done" })),
     );
     const runner = new AgentRunner({ stream }, { list: () => tools });
-    const requestApproval = vi.fn(() => Promise.resolve(true));
+    const requestApproval = vi.fn((_request: { title: string }) => Promise.resolve(true));
     return { runner, write, run, requestApproval };
   }
   const runWith = (
@@ -369,7 +369,7 @@ describe("AgentRunner permission levels", () => {
     expect(test.write).toHaveBeenCalledOnce();
     expect(test.run).toHaveBeenCalledOnce();
     expect(test.requestApproval).toHaveBeenCalledTimes(1);
-    expect(test.requestApproval.mock.calls[0]?.[0].title).toBe("run_command");
+    expect(test.requestApproval.mock.calls[0]?.[0]?.title).toBe("run_command");
   });
 
   it("read-only: writes and commands are refused without asking, and the run is incomplete", async () => {
