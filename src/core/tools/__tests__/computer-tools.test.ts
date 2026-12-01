@@ -169,6 +169,78 @@ describe("computer-use tool surface", () => {
   });
 });
 
+describe("computer-use v3 screenshot options (region / display)", () => {
+  it("stays L1 with optional region/display and no approval card", () => {
+    const screenshot = tool("computer_screenshot");
+    expect(screenshot.riskLevel).toBe("L1");
+    expect(screenshot.resolveApproval).toBeUndefined();
+    expect(screenshot.schema).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        region: { required: ["x", "y", "width", "height"], additionalProperties: false },
+        display: { anyOf: [{ type: "integer" }, { type: "string", enum: ["main"] }] },
+      },
+    });
+    expect(screenshot.schema).not.toHaveProperty("required");
+    expect(validateToolForExecution(screenshot, "plan", desktopRuntime(), false, {})).toBe(null);
+  });
+
+  it("keeps the v1 call and passes region/display straight through", async () => {
+    invokeMock.mockResolvedValue({ path: "/tmp/shot.png", width: 600, height: 400 });
+    const screenshot = tool("computer_screenshot");
+    await screenshot.execute({}, desktopRuntime());
+    await screenshot.execute(
+      { region: { x: 10, y: 20, width: 300, height: 200 }, display: 3 },
+      desktopRuntime(),
+    );
+    await screenshot.execute({ display: "main" }, desktopRuntime());
+
+    expect(invokeMock.mock.calls).toEqual([
+      ["computer_screenshot", {}],
+      ["computer_screenshot", { region: { x: 10, y: 20, width: 300, height: 200 }, display: 3 }],
+      ["computer_screenshot", { display: "main" }],
+    ]);
+  });
+
+  it("rejects regions and displays outside the Rust-side bounds before reaching the desktop", async () => {
+    const region = (overrides: Record<string, unknown>) => ({
+      region: { x: 0, y: 0, width: 10, height: 10, ...overrides },
+    });
+    const invalid: Record<string, unknown>[] = [
+      region({ x: -1 }),
+      region({ y: -1 }),
+      region({ x: 20_001 }),
+      region({ width: 0 }),
+      region({ height: 0 }),
+      region({ width: 20_001 }),
+      region({ height: 1.5 }),
+      region({ z: 1 }),
+      { region: { x: 0, y: 0, width: 10 } },
+      { display: "secondary" },
+      { display: "Main" },
+      { display: -1 },
+      { display: 2.5 },
+      { display: 4_294_967_296 },
+      { display: "main", monitor: 2 },
+    ];
+    for (const args of invalid) {
+      const result = await tool("computer_screenshot").execute(args, desktopRuntime());
+      expect(result, JSON.stringify(args)).toMatchObject({ success: false, error: "invalid_args" });
+    }
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    invokeMock.mockResolvedValue({ path: "/tmp/shot.png" });
+    const bounds = await tool("computer_screenshot").execute(
+      {
+        region: { x: 20_000, y: 20_000, width: 20_000, height: 20_000 },
+        display: 4_294_967_295,
+      },
+      desktopRuntime(),
+    );
+    expect(bounds.success).toBe(true);
+  });
+});
+
 describe("computer-use v2 pointer tools (scroll / double click / right click / drag)", () => {
   it("are L3 desktop control behind computerUse, gated like click/type/key", () => {
     for (const id of V2_POINTER_TOOLS) {

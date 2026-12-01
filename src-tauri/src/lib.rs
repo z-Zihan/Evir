@@ -14,6 +14,9 @@ mod commands;
 mod computer_pointer;
 #[cfg(test)]
 mod computer_pointer_tests;
+mod computer_screen;
+#[cfg(test)]
+mod computer_screen_tests;
 mod computer_use;
 mod dev_server;
 mod diagnostics;

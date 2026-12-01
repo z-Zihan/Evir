@@ -14,8 +14,8 @@ import { logger } from "../../logging/logger";
  * disabled by default) and macOS-only in v1.
  *
  * Permission tiers (validated by ToolExecutor against the run profile):
- * - L1 read-only: screenshot (saved to app data, returns path + dimensions)
- *   and frontmost-app lookup.
+ * - L1 read-only: screenshot (saved to app data, returns path + dimensions;
+ *   v3 adds an optional `region` and `display`) and frontmost-app lookup.
  * - L3 desktop control: click / type / key, and (v2) scroll / double_click /
  *   right_click / drag. Synthetic input drives the real pointer and keyboard
  *   outside any sandbox, so it always needs the approval conversation —
@@ -36,6 +36,10 @@ const DRAG_STEPS_DEFAULT = 20;
 const DRAG_STEPS_MAX = 100;
 const DRAG_DURATION_DEFAULT_MS = 300;
 const DRAG_DURATION_MAX_MS = 5_000;
+
+/** Mirrors the Rust bounds in `src-tauri/src/computer_screen.rs`. */
+const REGION_SIZE_MAX = 20_000;
+const DISPLAY_ID_MAX = 4_294_967_295;
 
 function unavailable(): ToolResult {
   return {
@@ -87,6 +91,20 @@ async function runComputerCommand(
 }
 
 const emptyArgs = z.object({}).strict();
+const screenshotArgs = z
+  .object({
+    region: z
+      .object({
+        x: z.number().int().min(SCREEN_BOUNDS.min).max(SCREEN_BOUNDS.max),
+        y: z.number().int().min(SCREEN_BOUNDS.min).max(SCREEN_BOUNDS.max),
+        width: z.number().int().min(1).max(REGION_SIZE_MAX),
+        height: z.number().int().min(1).max(REGION_SIZE_MAX),
+      })
+      .strict()
+      .optional(),
+    display: z.union([z.number().int().min(0).max(DISPLAY_ID_MAX), z.literal("main")]).optional(),
+  })
+  .strict();
 const clickArgs = z
   .object({
     x: z.number().int().min(SCREEN_BOUNDS.min).max(SCREEN_BOUNDS.max),
@@ -198,13 +216,35 @@ export const COMPUTER_TOOLS: readonly ToolDefinition[] = [
     id: "computer_screenshot",
     name: "computer_screenshot",
     description:
-      "Capture the whole screen as a PNG (saved under Evir app data) and return its path and dimensions. Use it to see desktop state the browser tools cannot reach; pair with computer_frontmost_app to know what you are looking at.",
+      'Capture the screen as a PNG (saved under Evir app data) and return its path and dimensions. With no arguments it captures the whole main display. `display` picks a display by ID or "main"; `region` captures only that rectangle, in points relative to the chosen display (an extent past the display edge is clipped). When either is set the result also lists the active displays and their IDs. Use it to see desktop state the browser tools cannot reach; pair with computer_frontmost_app to know what you are looking at.',
     source: "evir-local",
     riskLevel: "L1",
     requiredCapability: "computerUse",
-    schema: { type: "object", properties: {}, additionalProperties: false },
+    schema: {
+      type: "object",
+      properties: {
+        region: {
+          type: "object",
+          properties: {
+            x: { type: "integer", minimum: SCREEN_BOUNDS.min, maximum: SCREEN_BOUNDS.max },
+            y: { type: "integer", minimum: SCREEN_BOUNDS.min, maximum: SCREEN_BOUNDS.max },
+            width: { type: "integer", minimum: 1, maximum: REGION_SIZE_MAX },
+            height: { type: "integer", minimum: 1, maximum: REGION_SIZE_MAX },
+          },
+          required: ["x", "y", "width", "height"],
+          additionalProperties: false,
+        },
+        display: {
+          anyOf: [
+            { type: "integer", minimum: 0, maximum: DISPLAY_ID_MAX },
+            { type: "string", enum: ["main"] },
+          ],
+        },
+      },
+      additionalProperties: false,
+    },
     execute: (args, runtime, signal) =>
-      executeWith(emptyArgs, args, "computer_screenshot", runtime, signal),
+      executeWith(screenshotArgs, args, "computer_screenshot", runtime, signal),
   },
   {
     id: "computer_frontmost_app",
