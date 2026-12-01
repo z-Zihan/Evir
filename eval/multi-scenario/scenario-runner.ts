@@ -82,6 +82,8 @@ function buildRuntime(root: string): EvirRuntime {
     toolRegistry,
     toolExecutor: new ToolExecutor(toolRegistry),
     mode: "agent",
+    // Scenario tasks model a user who lets the agent run; nobody answers an approval prompt.
+    autoApproveTools: true,
     getWorkspaceRoot: () => root,
   };
 }

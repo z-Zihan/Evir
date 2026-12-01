@@ -150,11 +150,19 @@ async function executeCalls(
           error: "tool_not_allowed",
         }
       : args
-        ? await runtime.toolExecutor?.execute(rawCall.toolName, args, runtime, false, signal, {
-            conversationId,
-            runId: runtime.agentRun?.id ?? null,
-            toolCallId: rawCall.id,
-          })
+        ? await runtime.toolExecutor?.execute(
+            rawCall.toolName,
+            args,
+            runtime,
+            // Unattended harnesses (golden evals) opt in explicitly; the product never does.
+            runtime.autoApproveTools === true,
+            signal,
+            {
+              conversationId,
+              runId: runtime.agentRun?.id ?? null,
+              toolCallId: rawCall.id,
+            },
+          )
         : {
             success: false,
             output: "Tool arguments must be a JSON object",

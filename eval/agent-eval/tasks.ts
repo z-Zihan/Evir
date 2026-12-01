@@ -52,7 +52,8 @@ export interface GoldenTask {
   name: string;
   prompt: string;
   allowedScope: string[];
-  permissionProfile: "workspace" | "ask";
+  /** "full" = unattended: L4 calls are auto-approved (no approval prompt in a golden run). */
+  permissionProfile: "workspace" | "ask" | "full";
   seedDirty?: boolean;
   /** Committed fixture mutations that introduce this task's bug. */
   seed?: Record<string, (content: string) => string>;
