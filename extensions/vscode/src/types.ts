@@ -118,6 +118,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
     level: z.enum(["ask-each", "auto-write", "read-only"]),
   }),
   z.object({ type: z.literal("attach") }),
+  z.object({ type: z.literal("open-link"), url: z.string().url() }),
   z.object({ type: z.literal("set-mode"), mode: z.enum(["ask", "agent"]) }),
 ]);
 
@@ -156,7 +157,7 @@ export type HostMessage =
       };
       loadError?: string | undefined;
     }
-  | { type: "insert-text"; text: string }
+  | { type: "insert-text"; text: string; attachment?: { label: string; text: string } | undefined }
   | { type: "focus" }
   | { type: "stream-start"; messageId: string; sessionId?: string | undefined }
   | { type: "stream-delta"; messageId: string; content: string; sessionId?: string | undefined }

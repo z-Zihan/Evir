@@ -19,7 +19,10 @@ export interface ProviderTurn {
   error?: string;
 }
 
+const PROVIDER_IDLE_TIMEOUT_MS = 30_000;
+
 export class ProviderClient {
+  constructor(private readonly idleTimeoutMs = PROVIDER_IDLE_TIMEOUT_MS) {}
   async test(
     config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">,
     apiKey: string,
@@ -60,22 +63,45 @@ export class ProviderClient {
     let completed = false;
     let error: string | undefined;
     const calls = new Map<string, ModelToolCall>();
-    for await (const event of adapter.stream({
-      modelId: config.modelId,
-      messages,
-      ...(tools?.length ? { tools } : {}),
-      signal,
-      ...(options && (options.reasoningEffort || options.temperature !== undefined)
-        ? { options }
-        : {}),
-    })) {
-      this.consumeEvent(event, calls, (text) => {
-        content += text;
-        onDelta(content);
-      });
-      if (event.type === "response-complete") completed = true;
-      if (event.type === "error") error = event.error.message;
+    // Idle timeout: a provider that stops sending (or never starts) must not leave the composer
+    // locked until the user presses Stop. Reschedules on every event, so long streams keep going.
+    const idle = new AbortController();
+    const combined = AbortSignal.any([signal, idle.signal]);
+    let idleTimer = setTimeout(
+      () => idle.abort(new Error("Provider idle timeout")),
+      this.idleTimeoutMs,
+    );
+    const bump = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(
+        () => idle.abort(new Error("Provider idle timeout")),
+        this.idleTimeoutMs,
+      );
+    };
+    try {
+      for await (const event of adapter.stream({
+        modelId: config.modelId,
+        messages,
+        ...(tools?.length ? { tools } : {}),
+        signal: combined,
+        ...(options && (options.reasoningEffort || options.temperature !== undefined)
+          ? { options }
+          : {}),
+      })) {
+        bump();
+        this.consumeEvent(event, calls, (text) => {
+          content += text;
+          onDelta(content);
+        });
+        if (event.type === "response-complete") completed = true;
+        if (event.type === "error") error = event.error.message;
+      }
+    } finally {
+      clearTimeout(idleTimer);
     }
+    // The adapter reports any abort as "cancelled"; say plainly when it was the idle timeout.
+    if (idle.signal.aborted && !signal.aborted)
+      error = "Provider stopped responding (idle timeout).";
     return {
       content,
       toolCalls: [...calls.values()],

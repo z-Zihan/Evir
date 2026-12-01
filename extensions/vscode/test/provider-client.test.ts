@@ -53,3 +53,77 @@ describe("ProviderClient", () => {
     expect(deltas).toEqual(["Hel", "Hello"]);
   });
 });
+
+describe("ProviderClient idle timeout", () => {
+  it("aborts a provider that accepts the connection but never answers", async () => {
+    // A server that swallows the request and never writes a byte (keep the socket so close() works).
+    const sockets = new Set<import("node:net").Socket>();
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const client = new ProviderClient(200);
+    const started = Date.now();
+    const turn = await client.stream(
+      {
+        protocolId: "openai-chat-completions",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        modelId: "m",
+      },
+      "key",
+      [{ role: "user", content: "hi" }],
+      undefined,
+      new AbortController().signal,
+      () => undefined,
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(turn.completed).toBe(false);
+    expect(turn.error).toMatch(/idle timeout|stopped responding/i);
+    for (const socket of sockets) socket.destroy();
+  });
+
+  it("keeps a slow-but-alive stream going (timer resets on every event)", async () => {
+    const server = createServer((socket) => {
+      socket.once("data", () => {
+        socket.write(
+          "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+        );
+        // Three deltas, each 100 ms apart — longer than any single gap, well under the idle window.
+        const chunks = [
+          'data: {"choices":[{"delta":{"content":"a"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"b"}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        ];
+        let index = 0;
+        const tick = () => {
+          const chunk = chunks[index++];
+          if (chunk === undefined) return void socket.end();
+          socket.write(chunk);
+          setTimeout(tick, 100);
+        };
+        tick();
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const client = new ProviderClient(250);
+    const turn = await client.stream(
+      {
+        protocolId: "openai-chat-completions",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        modelId: "m",
+      },
+      "key",
+      [{ role: "user", content: "hi" }],
+      undefined,
+      new AbortController().signal,
+      () => undefined,
+    );
+    expect(turn.error).toBeUndefined();
+    expect(turn.content).toBe("ab");
+  });
+});
