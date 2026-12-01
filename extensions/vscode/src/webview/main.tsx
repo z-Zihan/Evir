@@ -6,13 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import type { Strings } from "../localization";
-import type {
-  ConversationMessage,
-  HostMessage,
-  PermissionLevel,
-  ProviderConfig,
-  WebviewMessage,
-} from "../types";
+import type { HostMessage, PermissionLevel, WebviewMessage } from "../types";
 import { ChatView } from "./ui/ChatView";
 import { ProviderDialog, SessionsDialog, SettingsDialog, openDialog } from "./ui/Dialogs";
 
