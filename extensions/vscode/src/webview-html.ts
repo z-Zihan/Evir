@@ -1,26 +1,31 @@
+import * as crypto from "node:crypto";
 import type * as vscode from "vscode";
 import type { Strings } from "./localization";
+import type { ProviderConfig } from "./types";
 
 function nonce(): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  return Array.from(
-    { length: 32 },
-    () => alphabet[Math.floor(Math.random() * alphabet.length)],
-  ).join("");
+  return crypto.randomBytes(16).toString("hex");
 }
 
 function html(value: string): string {
-  return value.replace(/[&<>'"]/g, (character) => {
-    const entities: Record<string, string> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      "'": "&#39;",
-      '"': "&quot;",
-    };
-    return entities[character] ?? character;
-  });
+  const entities: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  };
+  return value.replace(/[&<>"']/g, (character) => entities[character] ?? character);
 }
+
+const PROTOCOLS: Array<{ id: ProviderConfig["protocolId"]; label: string }> = [
+  { id: "openai-compatible-chat", label: "OpenAI-compatible Chat" },
+  { id: "openai-chat-completions", label: "OpenAI Chat Completions" },
+  { id: "openai-responses", label: "OpenAI Responses" },
+  { id: "anthropic-messages", label: "Anthropic Messages" },
+  { id: "gemini-generate-content", label: "Gemini GenerateContent" },
+  { id: "ollama-native", label: "Ollama" },
+];
 
 export function webviewHtml(webview: vscode.Webview, text: Strings): string {
   const token = nonce();
@@ -35,7 +40,8 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
   <style nonce="${token}">
     :root { color-scheme: light dark; }
     * { box-sizing: border-box; }
-    body { margin: 0; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); font: var(--vscode-font-size)/1.55 var(--vscode-font-family); }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    body { color: var(--vscode-foreground); background: var(--vscode-sideBar-background); font: var(--vscode-font-size)/1.55 var(--vscode-font-family); }
     button, input, select, textarea { font: inherit; }
     button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid transparent; padding: 6px 10px; cursor: pointer; }
     button:hover { background: var(--vscode-button-hoverBackground); }
@@ -44,15 +50,20 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
     button.ghost { color: var(--vscode-foreground); background: transparent; border-color: var(--vscode-widget-border); }
     button:disabled { cursor: not-allowed; opacity: .55; }
-    .shell { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; }
-    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border); }
-    .modes { display: flex; padding: 2px; background: var(--vscode-input-background); }
+    /* Fixed layout: header / scrolling conversation / composer always at the bottom of the view. */
+    .shell { height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+    .toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border); }
+    .modes { display: flex; padding: 2px; background: var(--vscode-input-background); flex: none; }
     .modes button { min-width: 54px; color: var(--vscode-descriptionForeground); background: transparent; padding: 3px 8px; border: 0; }
     .modes button[aria-pressed="true"] { color: var(--vscode-foreground); background: var(--vscode-list-activeSelectionBackground); }
-    .icon-button { width: 28px; height: 28px; padding: 0; background: transparent; color: var(--vscode-foreground); border: 1px solid transparent; }
+    .model-select { flex: 1 1 0; min-width: 0; width: 0; min-height: 28px; padding: 2px 6px; border: 1px solid var(--vscode-input-border, transparent); color: var(--vscode-input-foreground); background: var(--vscode-input-background); text-overflow: ellipsis; }
+    .icon-button { width: 32px; height: 32px; flex: none; padding: 0; background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-widget-border); border-radius: 4px; font-size: 16px; line-height: 1; }
     .icon-button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .banner { padding: 8px 10px; border-bottom: 1px solid var(--vscode-inputValidation-errorBorder); background: var(--vscode-inputValidation-errorBackground); font-size: 12px; }
+    .banner strong { display: block; margin-bottom: 4px; }
+    .banner button { margin-top: 6px; padding: 2px 8px; font-size: 12px; }
     main { min-height: 0; overflow-y: auto; padding: 12px; }
-    .empty { max-width: 28rem; margin: 18vh auto 0; }
+    .empty { max-width: 28rem; margin: 12vh auto 0; }
     .empty h1 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
     .empty p { margin: 0 0 14px; color: var(--vscode-descriptionForeground); }
     .examples { display: grid; gap: 6px; }
@@ -67,9 +78,12 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .composer { border: 1px solid var(--vscode-input-border, var(--vscode-widget-border)); background: var(--vscode-input-background); }
     textarea { display: block; width: 100%; min-height: 70px; max-height: 220px; resize: vertical; border: 0; padding: 8px; color: var(--vscode-input-foreground); background: transparent; }
     textarea:focus-visible { outline-offset: -1px; }
-    .composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; }
-    .status { min-height: 18px; color: var(--vscode-descriptionForeground); font-size: 12px; overflow-wrap: anywhere; }
+    .composer-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 6px; }
+    .status { grid-column: 1 / -1; min-height: 0; color: var(--vscode-descriptionForeground); font-size: 12px; overflow-wrap: anywhere; }
+    .status:empty { display: none; }
     .status.error { color: var(--vscode-errorForeground); }
+    .send-hint { grid-column: 1; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .send-buttons { grid-column: 2; display: flex; gap: 6px; }
     .activity { display: grid; gap: 2px; margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--vscode-widget-border); background: var(--vscode-editor-inactiveSelectionBackground, transparent); font-size: 12px; }
     .activity-row { display: flex; gap: 6px; align-items: baseline; color: var(--vscode-descriptionForeground); }
     .activity-row .name { color: var(--vscode-foreground); font-weight: 600; }
@@ -81,10 +95,10 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .approval strong { display: block; margin-bottom: 4px; }
     .approval p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
     .approval-actions { display: flex; gap: 6px; }
-    dialog { width: min(440px, calc(100vw - 24px)); border: 1px solid var(--vscode-widget-border); padding: 0; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); }
+    dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; border: 1px solid var(--vscode-widget-border); padding: 0; color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); }
     dialog::backdrop { background: rgba(0, 0, 0, .35); }
     .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--vscode-widget-border); font-weight: 600; }
-    .dialog-head .icon-button { flex: none; font-weight: 400; }
+    .dialog-head .icon-button { width: 28px; height: 28px; font-size: 14px; font-weight: 400; border-color: transparent; }
     form { display: grid; gap: 10px; padding: 14px; }
     label { display: grid; gap: 4px; }
     label span { color: var(--vscode-descriptionForeground); font-size: 12px; }
@@ -92,7 +106,17 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .check { display: flex; align-items: center; gap: 8px; }
     .check input { width: auto; min-height: auto; }
     .hint { margin: -6px 0 0; color: var(--vscode-descriptionForeground); font-size: 11px; }
-    .dialog-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+    .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+    .dialog-actions .spacer { flex: 1; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px 2px 10px; border: 1px solid var(--vscode-widget-border); border-radius: 12px; font-size: 12px; }
+    .chip.active { border-color: var(--vscode-focusBorder); }
+    .chip button { padding: 0 5px; font-size: 11px; line-height: 18px; background: transparent; color: var(--vscode-foreground); border: 0; }
+    .chip button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .section { border-top: 1px solid var(--vscode-widget-border); padding-top: 12px; margin-top: 4px; }
+    .section h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--vscode-descriptionForeground); text-transform: uppercase; letter-spacing: .04em; }
+    textarea.plain { min-height: 80px; max-height: none; border: 1px solid var(--vscode-input-border, transparent); background: var(--vscode-input-background); }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -103,8 +127,15 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
         <button id="ask-mode" type="button" aria-pressed="true">${html(text.ask)}</button>
         <button id="agent-mode" type="button" aria-pressed="false">${html(text.agent)}</button>
       </div>
-      <button id="settings" class="icon-button" type="button" aria-label="${html(text.settings)}" title="${html(text.settings)}">⚙</button>
+      <select id="model" class="model-select" aria-label="${html(text.modelLabel)}" title="${html(text.modelLabel)}"></select>
+      <button id="settings" class="icon-button" type="button" aria-label="${html(text.settingsTitle)}" title="${html(text.settingsTitle)}">⚙</button>
     </header>
+    <div id="load-error" class="banner" hidden>
+      <strong>${html(text.loadErrorTitle)}</strong>
+      <span id="load-error-detail"></span>
+      <div>${html(text.loadErrorBody)}</div>
+      <button id="reset-profiles" type="button" class="secondary">${html(text.resetProfiles)}</button>
+    </div>
     <main id="scroll" tabindex="0" aria-label="Conversation">
       <section id="empty" class="empty">
         <h1>${html(text.emptyTitle)}</h1>
@@ -122,50 +153,99 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       <div id="approval-root"></div>
       <p id="mode-warning" class="mode-warning"></p>
       <div class="composer">
-        <textarea id="prompt" aria-label="${html(text.placeholder)}" placeholder="${html(text.placeholder)}"></textarea>
+        <textarea id="prompt" aria-label="${html(text.placeholderAsk)}" placeholder="${html(text.placeholderAsk)}"></textarea>
         <div class="composer-actions">
           <div id="status" class="status" role="status" aria-live="polite"></div>
-          <button id="send" type="button">${html(text.send)}</button>
-          <button id="stop" class="secondary" type="button" hidden>${html(text.stop)}</button>
+          <span id="send-hint" class="send-hint"></span>
+          <div class="send-buttons">
+            <button id="stop" class="secondary" type="button" hidden>${html(text.stop)}</button>
+            <button id="send" type="button">${html(text.send)}</button>
+          </div>
         </div>
       </div>
     </footer>
   </div>
+
   <dialog id="provider-dialog" aria-labelledby="provider-title">
     <div class="dialog-head"><span id="provider-title">${html(text.configure)}</span><button id="close-config" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
     <form id="provider-form">
+      <div id="profile-chips" class="chips"></div>
+      <label><span>${html(text.profileName)}</span><input id="profile-name" required maxlength="40" autocomplete="off" placeholder="${html(text.profileNamePlaceholder)}"></label>
       <label><span>${html(text.protocol)}</span>
         <select id="protocol">
-          <option value="openai-compatible-chat">OpenAI-compatible Chat</option>
-          <option value="openai-chat-completions">OpenAI Chat Completions</option>
-          <option value="openai-responses">OpenAI Responses</option>
-          <option value="anthropic-messages">Anthropic Messages</option>
-          <option value="gemini-generate-content">Gemini GenerateContent</option>
-          <option value="ollama-native">Ollama</option>
+          ${PROTOCOLS.map((p) => `<option value="${p.id}">${p.label}</option>`).join("")}
         </select>
       </label>
       <label><span>${html(text.baseUrl)}</span><input id="base-url" type="url" required value="https://api.openai.com/v1"></label>
-      <label><span>${html(text.model)}</span><input id="model" required autocomplete="off"></label>
+      <label><span>${html(text.model)}</span><input id="model-input" required autocomplete="off"></label>
       <label><span>${html(text.apiKey)}</span><input id="api-key" type="password" autocomplete="off"></label>
       <p class="hint">${html(text.apiKeyHint)}</p>
+      <div class="two">
+        <label><span>${html(text.reasoning)}</span>
+          <select id="reasoning">
+            <option value="off">${html(text.reasoningOff)}</option>
+            <option value="low">${html(text.reasoningLow)}</option>
+            <option value="medium">${html(text.reasoningMedium)}</option>
+            <option value="high">${html(text.reasoningHigh)}</option>
+          </select>
+        </label>
+        <label><span>${html(text.temperature)}</span><input id="temperature" type="number" min="0" max="2" step="0.1" placeholder="—"></label>
+      </div>
       <label class="check"><input id="tool-calling" type="checkbox"><span>${html(text.toolCalling)}</span></label>
       <div class="dialog-actions">
         <button id="test-provider" class="ghost" type="button">${html(text.test)}</button>
+        <div class="spacer"></div>
+        <button id="save-as-new" class="secondary" type="button" hidden>${html(text.saveAsNew)}</button>
         <button id="cancel-config" class="secondary" type="button">${html(text.cancel)}</button>
         <button type="submit">${html(text.save)}</button>
       </div>
     </form>
   </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-head"><span id="settings-title">${html(text.settingsTitle)}</span><button id="close-settings" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
+    <form id="settings-form">
+      <label><span>${html(text.defaultMode)}</span>
+        <select id="setting-default-mode"><option value="ask">${html(text.ask)}</option><option value="agent">${html(text.agent)}</option></select>
+      </label>
+      <label><span>${html(text.languageLabel)}</span>
+        <select id="setting-language"><option value="auto">${html(text.languageAuto)}</option><option value="en">English</option><option value="zh">中文</option></select>
+      </label>
+      <label><span>${html(text.sendKey)}</span>
+        <select id="setting-send-key"><option value="mod+enter">${html(text.sendKeyMod)}</option><option value="enter">${html(text.sendKeyEnter)}</option></select>
+      </label>
+      <div class="two">
+        <label><span>${html(text.maxSteps)}</span><input id="setting-max-steps" type="number" min="1" max="50" step="1"></label>
+        <label class="check" style="align-self:end"><input id="setting-show-activity" type="checkbox"><span>${html(text.showActivity)}</span></label>
+      </div>
+      <div class="section">
+        <h2>${html(text.feedback)}</h2>
+        <input id="fb-title" type="text" maxlength="120" placeholder="${html(text.feedbackTitlePlaceholder)}">
+        <textarea id="fb-body" class="plain" rows="4" placeholder="${html(text.feedbackBodyPlaceholder)}"></textarea>
+        <label class="check"><input id="fb-diag" type="checkbox" checked><span>${html(text.feedbackDiagnostics)}</span></label>
+        <div class="dialog-actions" style="justify-content: space-between">
+          <button id="fb-submit" class="secondary" type="button">${html(text.feedbackBrowser)}</button>
+          <input id="fb-token" type="password" placeholder="${html(text.feedbackToken)}" style="flex:1; min-width: 120px">
+          <button id="fb-token-save" class="ghost" type="button">${html(text.save)}</button>
+          <button id="fb-token-clear" class="ghost" type="button">${html(text.clear)}</button>
+        </div>
+        <p class="hint" id="fb-hint"></p>
+      </div>
+      <div class="dialog-actions"><button id="settings-done" type="button">${html(text.done)}</button></div>
+    </form>
+  </dialog>
   <script nonce="${token}">
     const vscode = acquireVsCodeApi();
     const labels = ${labels};
-    const state = { configured: false, config: undefined, hasApiKey: false, messages: [], running: false, mode: "ask", workspaceTrusted: false, workspaceLocal: false, workspaceName: undefined };
+    const state = { configured: false, config: undefined, profiles: [], activeProfileId: undefined, hasApiKey: false, messages: [], running: false, mode: "ask", workspaceTrusted: false, workspaceLocal: false, workspaceName: undefined, settings: { language: "auto", sendKey: "mod+enter", maxSteps: 10, showActivity: true }, loadError: undefined };
     const byId = (id) => document.getElementById(id);
     const prompt = byId("prompt");
     const dialog = byId("provider-dialog");
-    // The first-run dialog opens once; once dismissed it only comes back through the
-    // settings button, the empty-state button or the "Evir: Configure Provider" command.
+    const settingsDialog = byId("settings-dialog");
     let configDismissed = false;
+    let editingId = undefined;
+    let fbBusy = false;
+    let fbHasToken = false;
     dialog.addEventListener("close", () => { configDismissed = true; });
 
     function post(message) { vscode.postMessage(message); }
@@ -183,6 +263,15 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       }
       byId("scroll").scrollTop = byId("scroll").scrollHeight;
     }
+    function renderModelSelect() {
+      const select = byId("model");
+      select.replaceChildren();
+      for (const profile of state.profiles) {
+        const option = document.createElement("option"); option.value = profile.id; option.textContent = profile.name + " · " + profile.modelId; select.append(option);
+      }
+      const manage = document.createElement("option"); manage.value = "__manage__"; manage.textContent = labels.manageModels; select.append(manage);
+      select.value = state.activeProfileId && state.profiles.some((p) => p.id === state.activeProfileId) ? state.activeProfileId : "__manage__";
+    }
     function updateModeAvailability() {
       let warning = "";
       if (!state.workspaceName) warning = labels.noWorkspace;
@@ -194,40 +283,125 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
       byId("ask-mode").setAttribute("aria-pressed", String(state.mode === "ask"));
       agent.setAttribute("aria-pressed", String(state.mode === "agent"));
       const warningNode = byId("mode-warning"); warningNode.textContent = warning || (state.mode === "agent" ? labels.agentDisclosure : ""); warningNode.style.display = warning || state.mode === "agent" || agent.matches(":focus") ? "block" : "none";
+      prompt.placeholder = state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk;
+      prompt.setAttribute("aria-label", prompt.placeholder);
+      byId("send-hint").textContent = state.settings.sendKey === "enter" ? labels.sendHintEnter : labels.sendHintMod;
+    }
+    function fillProfileForm(profile) {
+      byId("profile-name").value = profile ? profile.name : "";
+      byId("protocol").value = profile ? profile.protocolId : "openai-compatible-chat";
+      byId("base-url").value = profile ? profile.baseUrl : "https://api.openai.com/v1";
+      byId("model-input").value = profile ? profile.modelId : "";
+      byId("reasoning").value = profile && profile.reasoningEffort ? profile.reasoningEffort : "off";
+      byId("temperature").value = profile && profile.temperature !== undefined ? String(profile.temperature) : "";
+      byId("tool-calling").checked = profile ? Boolean(profile.toolCalling) : false;
+      byId("api-key").value = "";
+      editingId = profile ? profile.id : undefined;
+      byId("save-as-new").hidden = !editingId;
+      renderChips();
+    }
+    function renderChips() {
+      const root = byId("profile-chips"); root.replaceChildren();
+      if (state.profiles.length < 2) return;
+      for (const profile of state.profiles) {
+        const chip = document.createElement("span"); chip.className = "chip" + (profile.id === editingId ? " active" : "") + (profile.id === state.activeProfileId ? " " + "active" : "");
+        const name = document.createElement("span"); name.textContent = profile.name + (profile.id === state.activeProfileId ? " (" + labels.activeProfile + ")" : "");
+        const edit = document.createElement("button"); edit.type = "button"; edit.textContent = "✎"; edit.title = labels.configure; edit.addEventListener("click", () => fillProfileForm(profile));
+        const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.title = labels.deleteProfile;
+        let armed = false;
+        del.addEventListener("click", () => { if (!armed) { armed = true; del.textContent = "?"; setTimeout(() => { armed = false; del.textContent = "×"; }, 2500); return; } post({ type: "delete-profile", id: profile.id }); fillProfileForm(undefined); });
+        chip.append(name, edit, del); root.append(chip);
+      }
     }
     function renderState() {
-      renderMessages(); updateModeAvailability();
+      renderMessages(); renderModelSelect(); updateModeAvailability();
       byId("send").hidden = state.running; byId("stop").hidden = !state.running; prompt.disabled = state.running;
-      if (state.config) {
-        byId("protocol").value = state.config.protocolId; byId("base-url").value = state.config.baseUrl; byId("model").value = state.config.modelId; byId("tool-calling").checked = state.config.toolCalling;
-      }
-      if (!state.configured && !dialog.open && !configDismissed) dialog.showModal();
+      byId("load-error").hidden = !state.loadError;
+      byId("load-error-detail").textContent = state.loadError ? String(state.loadError) : "";
+      if (!dialog.open && !editingId) fillProfileForm(state.config);
+      renderSettingsForm();
+      if (!state.configured && !dialog.open && !configDismissed && !state.loadError) dialog.showModal();
     }
-    function openConfig() { configDismissed = false; if (!dialog.open) { dialog.showModal(); setTimeout(() => byId("protocol").focus(), 0); } }
-    function currentConfig() { return { protocolId: byId("protocol").value, baseUrl: byId("base-url").value, modelId: byId("model").value, toolCalling: byId("tool-calling").checked }; }
+    function renderSettingsForm() {
+      const s = state.settings;
+      byId("setting-default-mode").value = state.mode === "agent" ? "agent" : "ask";
+      byId("setting-language").value = s.language;
+      byId("setting-send-key").value = s.sendKey;
+      byId("setting-max-steps").value = String(s.maxSteps);
+      byId("setting-show-activity").checked = Boolean(s.showActivity);
+      byId("activity").hidden = !s.showActivity || !byId("activity").children.length;
+      byId("fb-submit").textContent = fbHasToken ? labels.feedbackSubmit : labels.feedbackBrowser;
+      byId("fb-hint").textContent = (fbHasToken ? labels.feedbackHasToken : labels.feedbackNoToken) + " " + labels.feedbackTokenHint;
+    }
+    function openConfig(editId) {
+      configDismissed = false;
+      const profile = editId ? state.profiles.find((p) => p.id === editId) : state.config;
+      fillProfileForm(profile || (state.profiles[0] && state.profiles[0].id === state.activeProfileId ? state.profiles[0] : undefined));
+      if (editId && profile) fillProfileForm(state.config && state.config.id === editId ? state.config : profile);
+      if (!dialog.open) { dialog.showModal(); setTimeout(() => byId("profile-name").focus(), 0); }
+    }
+    function currentConfig(saveAsNew) {
+      const temperature = byId("temperature").value;
+      const id = saveAsNew ? undefined : editingId;
+      return {
+        ...(id ? { id } : {}),
+        name: byId("profile-name").value.trim() || byId("model-input").value.trim() || "Model",
+        protocolId: byId("protocol").value,
+        baseUrl: byId("base-url").value,
+        modelId: byId("model-input").value,
+        reasoningEffort: byId("reasoning").value,
+        ...(temperature !== "" && !Number.isNaN(Number(temperature)) ? { temperature: Number(temperature) } : {}),
+        toolCalling: byId("tool-calling").checked,
+      };
+    }
     function sendPrompt() { const text = prompt.value.trim(); if (!text || state.running) return; post({ type: "send", text, mode: state.mode }); prompt.value = ""; }
 
-    byId("settings").addEventListener("click", openConfig);
+    byId("settings").addEventListener("click", () => { if (!settingsDialog.open) settingsDialog.showModal(); });
+    byId("close-settings").addEventListener("click", () => settingsDialog.close());
+    byId("settings-done").addEventListener("click", () => settingsDialog.close());
+    byId("model").addEventListener("change", () => { const v = byId("model").value; if (v === "__manage__") openConfig(); else if (v) post({ type: "select-profile", id: v }); });
     byId("cancel-config").addEventListener("click", () => dialog.close());
     byId("close-config").addEventListener("click", () => dialog.close());
-    byId("open-config").addEventListener("click", openConfig);
-    byId("provider-form").addEventListener("submit", (event) => { event.preventDefault(); post({ type: "configure", config: currentConfig(), apiKey: byId("api-key").value }); });
+    byId("open-config").addEventListener("click", () => openConfig());
+    byId("provider-form").addEventListener("submit", (event) => { event.preventDefault(); post({ type: "configure", config: currentConfig(false), apiKey: byId("api-key").value }); });
+    byId("save-as-new").addEventListener("click", () => { if (byId("provider-form").reportValidity()) post({ type: "configure", config: currentConfig(true), apiKey: byId("api-key").value }); });
     byId("test-provider").addEventListener("click", () => {
-      // The button is type=button, so run the form's own validation (required URL / model) before posting.
-      if (byId("provider-form").reportValidity()) post({ type: "test-provider", config: currentConfig(), apiKey: byId("api-key").value });
+      if (byId("provider-form").reportValidity()) post({ type: "test-provider", config: currentConfig(false), apiKey: byId("api-key").value });
     });
-    byId("ask-mode").addEventListener("click", () => { state.mode = "ask"; updateModeAvailability(); });
-    byId("agent-mode").addEventListener("click", () => { if (!byId("agent-mode").disabled) { state.mode = "agent"; updateModeAvailability(); } });
+    byId("reset-profiles").addEventListener("click", () => post({ type: "reset-profiles" }));
+    byId("ask-mode").addEventListener("click", () => { state.mode = "ask"; updateModeAvailability(); post({ type: "update-setting", key: "evir.defaultMode", value: "ask" }); });
+    byId("agent-mode").addEventListener("click", () => { if (!byId("agent-mode").disabled) { state.mode = "agent"; updateModeAvailability(); post({ type: "update-setting", key: "evir.defaultMode", value: "agent" }); } });
     byId("send").addEventListener("click", sendPrompt); byId("stop").addEventListener("click", () => post({ type: "stop" }));
-    prompt.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); sendPrompt(); } });
+    prompt.addEventListener("keydown", (event) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (state.settings.sendKey === "enter") { if (event.key === "Enter" && !event.shiftKey && !mod) { event.preventDefault(); sendPrompt(); } }
+      else if (event.key === "Enter" && mod) { event.preventDefault(); sendPrompt(); }
+    });
     for (const button of document.querySelectorAll(".example")) button.addEventListener("click", () => { prompt.value = button.textContent || ""; prompt.focus(); });
+    byId("setting-default-mode").addEventListener("change", () => post({ type: "update-setting", key: "evir.defaultMode", value: byId("setting-default-mode").value }));
+    byId("setting-language").addEventListener("change", () => post({ type: "update-setting", key: "evir.language", value: byId("setting-language").value }));
+    byId("setting-send-key").addEventListener("change", () => post({ type: "update-setting", key: "evir.sendKey", value: byId("setting-send-key").value }));
+    byId("setting-max-steps").addEventListener("change", () => post({ type: "update-setting", key: "evir.agent.maxSteps", value: Number(byId("setting-max-steps").value) || 10 }));
+    byId("setting-show-activity").addEventListener("change", () => post({ type: "update-setting", key: "evir.agent.showActivity", value: byId("setting-show-activity").checked }));
+    byId("fb-submit").addEventListener("click", () => {
+      if (fbBusy) return;
+      const title = byId("fb-title").value.trim();
+      if (!title) { byId("fb-title").focus(); return; }
+      fbBusy = true; byId("fb-submit").disabled = true;
+      post({ type: "feedback", title, body: byId("fb-body").value, includeDiagnostics: byId("fb-diag").checked });
+      setTimeout(() => { fbBusy = false; byId("fb-submit").disabled = false; if (state) renderSettingsForm(); }, 8000);
+    });
+    byId("fb-token-save").addEventListener("click", () => { const t = byId("fb-token").value.trim(); if (t) post({ type: "feedback-token", token: t }); });
+    byId("fb-token-clear").addEventListener("click", () => post({ type: "feedback-token", token: "" }));
     window.addEventListener("message", ({ data }) => {
       if (data.type === "state") { Object.assign(state, data); renderState(); }
       if (data.type === "stream-start") { state.running = true; state.messages.push({ id: data.messageId, role: "assistant", content: "", createdAt: Date.now() }); byId("activity").replaceChildren(); byId("activity").hidden = true; renderState(); }
       if (data.type === "stream-delta") { const message = state.messages.find((item) => item.id === data.messageId); if (message) message.content = data.content; renderMessages(); }
       if (data.type === "stream-end") { state.running = false; renderState(); }
-      if (data.type === "notice") { setStatus(data.message, data.level); if (data.level !== "error" && dialog.open && data.message === labels.configured) dialog.close(); }
-      if (data.type === "open-config") openConfig(); // also resets configDismissed
+      if (data.type === "notice") { setStatus(data.message, data.level); if (data.level !== "error" && dialog.open && data.message === labels.configured) { dialog.close(); editingId = undefined; } }
+      if (data.type === "open-config") openConfig(data.editId);
+      if (data.type === "open-settings") { if (!settingsDialog.open) settingsDialog.showModal(); }
+      if (data.type === "feedback-token") { fbHasToken = Boolean(data.hasToken); renderSettingsForm(); }
       if (data.type === "activity") {
         const root = byId("activity");
         let row = root.querySelector('.activity-row[data-tool="' + (data.tool || "verification") + '"][data-seq="' + data.seq + '"]');
@@ -240,14 +414,14 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
           const state = document.createElement("span"); state.className = "state"; row.append(state);
           root.append(row);
         }
-        const state = row.querySelector(".state");
-        const map = { "tool-started": "…", "approval-waiting": labels.toolWaitingApproval, "approval-resolved": data.approved ? labels.toolApproved : labels.toolDenied, "tool-completed": labels.toolDone, "tool-failed": labels.toolFailed, "verification": labels.verificationDone };
-        if (state) {
-          state.textContent = map[data.event] ?? "";
-          state.className = "state " + (data.event === "tool-failed" || (data.event === "approval-resolved" && !data.approved) ? "state-bad" : data.event === "approval-waiting" ? "state-warn" : data.event === "tool-started" ? "" : "state-ok");
+        const stateNode = row.querySelector(".state");
+        const map = { "tool-started": "…", "approval-waiting": labels.toolWaitingApproval, "approval-resolved": data.approved ? labels.toolApproved : labels.toolDenied, "tool-completed": labels.toolDone, "tool-failed": labels.toolFailed, verification: labels.verificationDone };
+        if (stateNode) {
+          stateNode.textContent = map[data.event] ?? "";
+          stateNode.className = "state " + (data.event === "tool-failed" || (data.event === "approval-resolved" && !data.approved) ? "state-bad" : data.event === "approval-waiting" ? "state-warn" : data.event === "tool-started" ? "" : "state-ok");
         }
-        if (data.reason && state) state.textContent += ": " + data.reason;
-        root.hidden = false;
+        if (data.reason && stateNode) stateNode.textContent += ": " + data.reason;
+        root.hidden = !state.settings.showActivity;
       }
       if (data.type === "approval") {
         const root = byId("approval-root"); const box = document.createElement("section"); box.className = "approval";

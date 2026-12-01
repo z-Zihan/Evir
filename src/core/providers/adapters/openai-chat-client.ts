@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { openaiChatOptions } from "./request-options";
 import type { ProtocolAdapterId } from "../types";
 import {
   ProviderErrorType,
   type ProtocolAdapter,
   type ProviderError,
   type ProviderStreamEvent,
+  type ProviderStreamOptions,
 } from "../stream-events";
 import {
   asNumber as number,
@@ -102,6 +104,7 @@ export class OpenAIChatClient implements ProtocolAdapter {
     messages: unknown[];
     tools?: unknown[];
     signal?: AbortSignal;
+    options?: ProviderStreamOptions;
   }): AsyncIterable<ProviderStreamEvent> {
     let responseId: string = uuid();
     let finishReason = "stop";
@@ -119,6 +122,7 @@ export class OpenAIChatClient implements ProtocolAdapter {
           ...(params.tools ? { tools: params.tools } : {}),
           stream: true,
           stream_options: { include_usage: true },
+          ...openaiChatOptions(params.options),
         },
         params.signal,
       );

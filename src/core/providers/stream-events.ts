@@ -34,6 +34,15 @@ export type ProviderStreamEvent =
   | { type: "response-complete"; responseId: string; finishReason: string }
   | { type: "error"; error: ProviderError };
 
+/** Model reasoning effort; mapped per protocol (OpenAI `reasoning_effort`, Responses `reasoning.effort`, Anthropic `thinking.budget_tokens`, Gemini `thinkingConfig.thinkingBudget`, Ollama `think`). */
+export type ReasoningEffort = "low" | "medium" | "high";
+
+/** Optional per-request model controls. Omitted fields are left to the provider's defaults. */
+export interface ProviderStreamOptions {
+  reasoningEffort?: ReasoningEffort;
+  temperature?: number;
+}
+
 export interface ProtocolAdapter {
   id: ProtocolAdapterId;
   listModels?(config: { authConfig: Record<string, unknown> }): Promise<string[]>;
@@ -47,5 +56,6 @@ export interface ProtocolAdapter {
     messages: unknown[];
     tools?: unknown[];
     signal?: AbortSignal;
+    options?: ProviderStreamOptions;
   }): AsyncIterable<ProviderStreamEvent>;
 }

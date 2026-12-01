@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { openaiResponsesOptions } from "./request-options";
 import type { ProtocolAdapterId } from "../types";
 import {
   ProviderErrorType,
   type ProtocolAdapter,
   type ProviderError,
   type ProviderStreamEvent,
+  type ProviderStreamOptions,
 } from "../stream-events";
 import { asNumber, asRecord, asString, mapThrownError, responseError } from "./openai-chat-utils";
 import {
@@ -84,6 +86,7 @@ export class OpenAIResponsesClient implements ProtocolAdapter {
     messages: unknown[];
     tools?: unknown[];
     signal?: AbortSignal;
+    options?: ProviderStreamOptions;
   }): AsyncIterable<ProviderStreamEvent> {
     let responseId = uuid();
     let streamStarted = false;
@@ -95,6 +98,7 @@ export class OpenAIResponsesClient implements ProtocolAdapter {
           input,
           ...(instructions ? { instructions } : {}),
           stream: true,
+          ...openaiResponsesOptions(params.options),
         },
         params.signal,
       );

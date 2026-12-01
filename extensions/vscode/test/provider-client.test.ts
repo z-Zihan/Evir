@@ -41,7 +41,6 @@ describe("ProviderClient", () => {
         protocolId: "openai-compatible-chat",
         baseUrl,
         modelId: "test-model",
-        toolCalling: false,
       },
       "test-key",
       [{ role: "user", content: "Hi" }],

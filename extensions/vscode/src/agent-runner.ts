@@ -42,7 +42,7 @@ export class AgentRunner {
   ) {}
 
   async run(options: {
-    config: ProviderConfig;
+    config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">;
     apiKey: string;
     history: Array<{ role: "user" | "assistant" | "tool"; content: string }>;
     workspaceNames: string[];
@@ -50,6 +50,9 @@ export class AgentRunner {
     onDelta: (content: string) => void;
     requestApproval: (request: ApprovalRequest) => Promise<boolean>;
     onEvent?: (event: AgentActivityEvent) => void;
+    maxSteps?: number;
+    modelOptions?:
+      { reasoningEffort?: "low" | "medium" | "high"; temperature?: number } | undefined;
   }): Promise<AgentResult> {
     const tools = this.workspaceTools.list();
     const definitions = tools.map(toProviderTool);
@@ -65,7 +68,8 @@ export class AgentRunner {
     let changedWorkspace = false;
     let successfulCommands = 0;
 
-    for (let iteration = 0; iteration < 10; iteration += 1) {
+    const maxSteps = Math.min(50, Math.max(1, options.maxSteps ?? 10));
+    for (let iteration = 0; iteration < maxSteps; iteration += 1) {
       if (options.signal.aborted) return { content: visible, stopped: true };
       const beforeTurn = visible;
       const turn = await this.provider.stream(
@@ -75,6 +79,7 @@ export class AgentRunner {
         definitions,
         options.signal,
         (turnContent) => options.onDelta(joinVisible(beforeTurn, turnContent)),
+        options.modelOptions,
       );
       visible = joinVisible(visible, turn.content);
       if (turn.error) {

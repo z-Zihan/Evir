@@ -1,5 +1,8 @@
 import { createConfiguredAdapter } from "../../../src/core/providers/adapter-registry";
-import type { ProviderStreamEvent } from "../../../src/core/providers/stream-events";
+import type {
+  ProviderStreamEvent,
+  ProviderStreamOptions,
+} from "../../../src/core/providers/stream-events";
 import type { ProviderConfig } from "./types";
 
 export interface ModelToolCall {
@@ -17,7 +20,10 @@ export interface ProviderTurn {
 }
 
 export class ProviderClient {
-  async test(config: ProviderConfig, apiKey: string): Promise<{ ok: boolean; error?: string }> {
+  async test(
+    config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">,
+    apiKey: string,
+  ): Promise<{ ok: boolean; error?: string }> {
     const adapter = this.createAdapter(config, apiKey);
     if (!adapter) return { ok: false, error: `Unsupported protocol: ${config.protocolId}` };
     const result = await adapter.testConnection({
@@ -31,12 +37,13 @@ export class ProviderClient {
   }
 
   async stream(
-    config: ProviderConfig,
+    config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">,
     apiKey: string,
     messages: unknown[],
     tools: unknown[] | undefined,
     signal: AbortSignal,
     onDelta: (content: string) => void,
+    options?: ProviderStreamOptions,
   ): Promise<ProviderTurn> {
     const adapter = this.createAdapter(config, apiKey);
     if (!adapter) {
@@ -58,6 +65,9 @@ export class ProviderClient {
       messages,
       ...(tools?.length ? { tools } : {}),
       signal,
+      ...(options && (options.reasoningEffort || options.temperature !== undefined)
+        ? { options }
+        : {}),
     })) {
       this.consumeEvent(event, calls, (text) => {
         content += text;
@@ -75,7 +85,7 @@ export class ProviderClient {
     };
   }
 
-  private createAdapter(config: ProviderConfig, apiKey: string) {
+  private createAdapter(config: Pick<ProviderConfig, "protocolId" | "baseUrl">, apiKey: string) {
     return createConfiguredAdapter(config.protocolId, {
       providerId: "evir-vscode",
       baseUrl: config.baseUrl,
