@@ -101,8 +101,15 @@ test("streaming does not yank a reader who scrolled upward", async ({ page }) =>
     page.locator(".composer-wrap").getByRole("button", { name: "Stop", exact: true }),
   ).toBeVisible();
   const area = page.locator(".messages-area");
-  // Let the initial "scroll to latest" from seeding settle first; on a slow runner it can land
-  // after we scrolled up, which looked like streaming yanking the reader (flaky, not a bug).
+  // The seeded history's "scroll to latest" runs in requestAnimationFrame inside MessageScroller;
+  // on a slow runner that frame could land after this test scrolled to the top and read as
+  // streaming yanking the reader. Drain the frame queue, then confirm we are at the bottom.
+  await area.evaluate(
+    async (element) =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
   await expect
     .poll(async () =>
       area.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
