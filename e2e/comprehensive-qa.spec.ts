@@ -105,7 +105,7 @@ test("streaming does not yank a reader who scrolled upward", async ({ page }) =>
   // on a slow runner that frame could land after this test scrolled to the top and read as
   // streaming yanking the reader. Drain the frame queue, then confirm we are at the bottom.
   await area.evaluate(
-    async (element) =>
+    async () =>
       new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       ),
