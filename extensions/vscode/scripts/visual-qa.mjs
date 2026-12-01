@@ -1,16 +1,26 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
+import * as esbuild from "esbuild";
 
 const extensionPath = fileURLToPath(new URL("../", import.meta.url));
-const executablePath = fileURLToPath(
+// Use the pinned test build when present; otherwise any VS Code the developer points at
+// (EVIR_QA_CODE=/path/to/Code) or the regular installation — screenshots do not need the pin.
+const pinned = fileURLToPath(
   new URL(
     "../.vscode-test/vscode-darwin-arm64-1.132.0/Visual Studio Code.app/Contents/MacOS/Code",
     import.meta.url,
   ),
 );
+const installed =
+  process.platform === "darwin"
+    ? "/Applications/Visual Studio Code.app/Contents/MacOS/Code"
+    : undefined;
+const executablePath =
+  process.env.EVIR_QA_CODE ?? (existsSync(pinned) ? pinned : (installed ?? pinned));
 const workspacePath = fileURLToPath(new URL("../artifacts/visual-workspace/", import.meta.url));
 const outputPath = fileURLToPath(new URL("../artifacts/qa/", import.meta.url));
 const profilePath = await mkdtemp(path.join(os.tmpdir(), "evir-vscode-qa-"));
@@ -31,8 +41,41 @@ await writeFile(
     "git.openRepositoryInParentFolders": "never",
     "workbench.startupEditor": "none",
     ...(process.env.EVIR_QA_LANG ? { "evir.language": process.env.EVIR_QA_LANG } : {}),
+    // The host pushes the real settings at any time, so send-key behaviour must come from
+    // settings.json rather than a mocked state message (which the next real state overwrites).
+    "evir.sendKey": process.env.EVIR_QA_SEND_KEY ?? "enter",
   }),
 );
+
+// Guard: the webview script lives inside a template literal, so a stray escape only shows up
+// at runtime inside VS Code. Compile the HTML module, parse its inline script, and fail in a
+// second instead of after the first 10 s locator timeout.
+{
+  const out = path.join(os.tmpdir(), `evir-qa-html-${process.pid}`);
+  await new Promise((resolve, reject) =>
+    esbuild
+      .build({
+        entryPoints: [
+          path.join(extensionPath, "src/webview-html.ts"),
+          path.join(extensionPath, "src/localization.ts"),
+        ],
+        bundle: true,
+        platform: "node",
+        format: "cjs",
+        external: ["vscode"],
+        outdir: out,
+        logLevel: "silent",
+      })
+      .then(resolve, reject),
+  );
+  const { webviewHtml } = await import(path.join(out, "webview-html.js"));
+  const { strings } = await import(path.join(out, "localization.js"));
+  const built = webviewHtml({ cspSource: "https://qa.invalid" }, strings());
+  const script = /<script nonce="[0-9a-f]+">([\s\S]*?)<\/script>/.exec(built)?.[1];
+  if (!script) throw new Error("webview HTML has no inline script");
+  new Function(script); // throws on syntax errors
+  await rm(out, { recursive: true, force: true });
+}
 
 const sampleFile = path.join(workspacePath, "src", "example.ts");
 await mkdir(path.dirname(sampleFile), { recursive: true });
@@ -263,13 +306,63 @@ try {
   await contentFrame.locator("html").evaluate(() => {
     window.dispatchEvent(new MessageEvent("message", { data: { type: "state", messages: [] } }));
   });
-  // Enter now sends (sendKey=enter): Shift+Enter keeps a newline.
+  // Send key behaviour (from settings.json, see above). The UI mirrors outbound messages on
+  // `evir-qa-out` when the tap is on.
+  await contentFrame.locator("html").evaluate(() => {
+    window.__evirQaTap = true;
+    window.__qaOut = [];
+    window.addEventListener("evir-qa-out", (event) => {
+      window.__qaOut.push(event.detail);
+      if (event.detail.type === "error") (window.__qaErrors ??= []).push(event.detail);
+    });
+  });
+  const drained = async () =>
+    contentFrame.locator("html").evaluate(() => {
+      const out = window.__qaOut;
+      window.__qaOut = [];
+      return out;
+    });
+  const sent = async () => (await drained()).filter((message) => message.type === "send");
+  // Any runtime error in the webview (e.g. an undefined reference in a handler) fails the run.
+  const assertNoRuntimeErrors = async () => {
+    const errors = await contentFrame.locator("html").evaluate(() => window.__qaErrors);
+    if (errors?.length) throw new Error("webview runtime error(s): " + JSON.stringify(errors));
+  };
+  const enterSends = process.env.EVIR_QA_SEND_KEY !== "mod+enter";
+
   await contentFrame.locator("#prompt").fill("line one");
   await contentFrame.locator("#prompt").press("Shift+Enter");
   await contentFrame.locator("#prompt").type("line two");
   const ta = await contentFrame.locator("#prompt").inputValue();
   if (!/line one\nline two/.test(ta))
     throw new Error("Shift+Enter should insert a newline: " + JSON.stringify(ta));
+  if ((await sent()).length !== 0) throw new Error("Shift+Enter must not send");
+
+  // IME: the Enter that confirms a candidate must not send.
+  await contentFrame.locator("#prompt").fill("中文");
+  await contentFrame
+    .locator("#prompt")
+    .evaluate((node) =>
+      node.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      ),
+    );
+  if ((await sent()).length !== 0) throw new Error("Enter during IME composition must not send");
+
+  if (enterSends) {
+    await contentFrame.locator("#prompt").fill("line one\nline two");
+    await contentFrame.locator("#prompt").press("Enter");
+    const afterEnter = await sent();
+    if (afterEnter.length !== 1 || !/line one\nline two/.test(afterEnter[0].text))
+      throw new Error("Enter should send the draft: " + JSON.stringify(afterEnter));
+  }
+  // (mod+enter semantics are pinned by the enterAction unit tests; the EVIR_QA_SEND_KEY=mod+enter
+  // run exists for the hint text in screenshots — the host's first state can land after our keystrokes.)
+  await assertNoRuntimeErrors();
+  await contentFrame.locator("html").evaluate(() => {
+    window.__evirQaTap = false;
+  });
+  await contentFrame.locator("#prompt").fill("");
 
   await contentFrame.locator("#agent-mode").click();
   await contentFrame.locator("#mode-warning").waitFor({ state: "visible" });
@@ -372,7 +465,9 @@ try {
   if (fit.scrollWidth > fit.innerWidth || (fit.composerBottom ?? Infinity) > fit.innerHeight) {
     throw new Error(`Evir webview does not fit its viewport: ${JSON.stringify(fit)}`);
   }
-  if (focusedId !== "send") throw new Error(`Unexpected keyboard focus after prompt: ${focusedId}`);
+  // Composer order: prompt → mode toggles → model → send (Cline / Continue / VS Code layout).
+  if (focusedId !== "ask-mode")
+    throw new Error(`Unexpected keyboard focus after prompt: ${focusedId}`);
 
   process.stdout.write(
     `${JSON.stringify({ theme, fit, focusedId, approvalFocus, screenshots: outputPath }, null, 2)}\n`,

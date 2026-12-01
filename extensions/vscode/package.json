@@ -2,7 +2,7 @@
   "name": "evir",
   "displayName": "Evir — local-first AI agent (bring your own model)",
   "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "zZihan",
   "license": "MIT",
   "repository": {
@@ -52,7 +52,10 @@
     "onCommand:evir.feedback",
     "onCommand:evir.history",
     "onCommand:evir.renameConversation",
-    "onCommand:evir.deleteConversation"
+    "onCommand:evir.deleteConversation",
+    "onCommand:evir.focus",
+    "onCommand:evir.addSelectionToChat",
+    "onCommand:evir.addFileToChat"
   ],
   "contributes": {
     "viewsContainers": {
@@ -139,6 +142,19 @@
         "command": "evir.deleteConversation",
         "title": "Evir: Delete Conversation",
         "icon": "$(trash)"
+      },
+      {
+        "command": "evir.focus",
+        "title": "Evir: Focus Input"
+      },
+      {
+        "command": "evir.addSelectionToChat",
+        "title": "Evir: Add Selection to Chat"
+      },
+      {
+        "command": "evir.addFileToChat",
+        "title": "Evir: Add File to Chat",
+        "icon": "$(add)"
       }
     ],
     "menus": {
@@ -162,6 +178,32 @@
           "command": "evir.stop",
           "when": "view == evir.chatView && evir.isRunning",
           "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "evir.addSelectionToChat",
+          "when": "editorHasSelection && resourceScheme == file",
+          "group": "evir@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "evir.addFileToChat",
+          "when": "resourceScheme == file",
+          "group": "2_evir@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "evir.addFileToChat",
+          "when": "!explorerResourceIsRoot && !explorerResourceIsFolder && resourceScheme == file",
+          "group": "5_evir@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "evir.focus"
         }
       ]
     },
@@ -200,10 +242,10 @@
             "enter"
           ],
           "enumDescriptions": [
-            "⌘/Ctrl + Enter sends; Enter inserts a newline",
-            "Enter sends; Shift+Enter inserts a newline"
+            "Enter sends; Shift+Enter inserts a newline",
+            "⌘/Ctrl + Enter sends; Enter inserts a newline"
           ],
-          "default": "mod+enter",
+          "default": "enter",
           "description": "Keyboard shortcut that sends a message."
         },
         "evir.agent.maxSteps": {
@@ -219,7 +261,16 @@
           "description": "Show the Agent tool activity timeline above the composer."
         }
       }
-    }
+    },
+    "keybindings": [
+      {
+        "command": "evir.focus",
+        "key": "cmd+shift+y",
+        "mac": "cmd+shift+y",
+        "win": "ctrl+shift+y",
+        "linux": "ctrl+shift+y"
+      }
+    ]
   },
   "scripts": {
     "build": "node ./scripts/build.mjs",

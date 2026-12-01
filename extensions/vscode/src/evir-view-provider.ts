@@ -14,6 +14,7 @@ import { ProviderClient } from "./provider-client";
 import { ProviderStore } from "./provider-store";
 import type { ConversationMode, HostMessage, ProviderConfig, ProviderDraft } from "./types";
 import { webviewMessageSchema } from "./types";
+import { displayReference, formatSelectionReference } from "./composer-reference";
 import { webviewHtml } from "./webview-html";
 import { WorkspaceTools } from "./workspace-tools";
 
@@ -24,6 +25,13 @@ function agentConsentKey(config: ProviderConfig): string | undefined {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) return undefined;
   return `${folder.uri.toString()}|${config.baseUrl}`;
+}
+
+/** Display reference the Agent tools can resolve (see composer-reference.ts). */
+function resourceReference(resource: vscode.Uri): string {
+  return displayReference(resource.scheme, resource.toString(), () =>
+    vscode.workspace.asRelativePath(resource, true),
+  );
 }
 
 const FEEDBACK_REPO = "z-Zihan/Evir";
@@ -92,9 +100,15 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     );
   }
 
+  /** Resolves once a webview has posted `ready`; recreated whenever no webview is attached. */
+  private ready: Promise<void> = new Promise(() => undefined);
+  private markReady: () => void = () => undefined;
+
   /** Wires one webview (sidebar view or editor panel) to the shared message handler. */
   private attach(webview: vscode.Webview): void {
     webview.html = webviewHtml(webview, strings());
+    // A freshly attached webview has not posted `ready` yet; arm a new promise for it.
+    this.resetReady();
     this.disposables.push(
       webview.onDidReceiveMessage((raw: unknown) => void this.handleMessage(raw)),
     );
@@ -102,6 +116,67 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   async reveal(): Promise<void> {
     await vscode.commands.executeCommand("workbench.view.extension.evir");
+  }
+
+  /**
+   * "Add to Evir" from the editor / explorer context menus (what Codex, Claude Code
+   * and Continue all ship): puts a file or selection reference into the composer —
+   * never sends it — so the user can add the question and decide.
+   */
+  async addSelectionToChat(): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) return;
+    const reference = resourceReference(editor.document.uri);
+    await this.insertText(
+      editor.selection.isEmpty
+        ? `@${reference}\n`
+        : formatSelectionReference(
+            reference,
+            editor.selection.start.line + 1,
+            editor.document.getText(editor.selection),
+          ),
+    );
+  }
+
+  /** Explorer / editor title bar: the file itself (Agent reads it on demand). */
+  async addFileToChat(resource?: vscode.Uri): Promise<void> {
+    const target = resource ?? vscode.window.activeTextEditor?.document.uri;
+    if (!target) return;
+    await this.insertText(`@${resourceReference(target)}\n`);
+  }
+
+  /** Keyboard shortcut target: open the view and put the cursor in the composer. */
+  async focusComposer(): Promise<void> {
+    await this.reveal();
+    await this.whenWebviewReady();
+    await this.post({ type: "focus" });
+  }
+
+  /** Appends text to the composer (both views) without sending; waits for a webview to be listening. */
+  private async insertText(text: string): Promise<void> {
+    await this.reveal();
+    await this.whenWebviewReady();
+    await this.post({ type: "insert-text", text });
+  }
+
+  /**
+   * Resolves once a webview has loaded its script. `reveal()` only asks VS Code to show the
+   * view; the webview's `postMessage` returns false until it is ready, which silently dropped
+   * the first "Add to Chat" when the view had not been opened yet.
+   */
+  private async whenWebviewReady(): Promise<void> {
+    if (this.view || this.panel) {
+      await Promise.race([this.ready, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+      return;
+    }
+    // No webview yet: reveal() creates it on the next tick; wait for its `ready` (bounded).
+    await Promise.race([this.ready, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  }
+
+  private resetReady(): void {
+    this.ready = new Promise((resolve) => {
+      this.markReady = resolve;
+    });
   }
 
   /** Same view, but in an editor tab (shares state, conversation and approvals with the sidebar). */
@@ -363,7 +438,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
     try {
       const message = parsed.data;
-      if (message.type === "ready") await this.sendState();
+      if (message.type === "ready") {
+        this.markReady();
+        await this.sendState();
+      }
       if (message.type === "configure") {
         await this.providerStore.whenReady();
         const profile = await this.providerStore.save(message.config, message.apiKey);
@@ -708,11 +786,11 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   } {
     const c = vscode.workspace.getConfiguration("evir");
     const language = c.get<string>("language", "auto");
-    const sendKey = c.get<string>("sendKey", "mod+enter");
+    const sendKey = c.get<string>("sendKey", "enter");
     const mode = c.get<string>("defaultMode", "agent");
     return {
       language: language === "en" || language === "zh" ? language : "auto",
-      sendKey: sendKey === "enter" ? "enter" : "mod+enter",
+      sendKey: sendKey === "mod+enter" ? "mod+enter" : "enter",
       maxSteps: Math.min(50, Math.max(1, Number(c.get<number>("agent.maxSteps", 10)) || 10)),
       showActivity: c.get<boolean>("agent.showActivity", true),
       defaultMode: mode === "ask" ? "ask" : "agent",
