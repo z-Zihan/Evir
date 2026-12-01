@@ -17,3 +17,16 @@ export function formatSelectionReference(
       : lines;
   return `\`${relativePath}:${startLine}\`\n\`\`\`\n${body.join("\n")}\n\`\`\`\n`;
 }
+
+/** What Enter should do in the composer. Pure so the send-key rules can be unit-tested. */
+export function enterAction(input: {
+  sendKey: string;
+  shiftKey: boolean;
+  modKey: boolean;
+  isComposing: boolean;
+}): "send" | "newline" | "ignore" {
+  if (input.isComposing) return "ignore"; // IME candidate confirmation
+  if (input.modKey) return "send"; // ⌘/Ctrl+Enter always sends
+  if (input.sendKey === "mod+enter") return "newline";
+  return input.shiftKey ? "newline" : "send";
+}

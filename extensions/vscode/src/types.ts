@@ -32,6 +32,12 @@ export type ProviderProfile = z.infer<typeof providerProfileSchema>;
 export type ProviderConfig = ProviderProfile;
 export const providerConfigSchema = providerProfileSchema;
 
+declare global {
+  interface Window {
+    __evirQaTap?: boolean;
+  }
+}
+
 export type ConversationMode = "ask" | "agent";
 
 export interface ConversationMessage {

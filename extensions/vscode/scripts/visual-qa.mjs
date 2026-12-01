@@ -41,6 +41,9 @@ await writeFile(
     "git.openRepositoryInParentFolders": "never",
     "workbench.startupEditor": "none",
     ...(process.env.EVIR_QA_LANG ? { "evir.language": process.env.EVIR_QA_LANG } : {}),
+    // The host pushes the real settings at any time, so send-key behaviour must come from
+    // settings.json rather than a mocked state message (which the next real state overwrites).
+    "evir.sendKey": process.env.EVIR_QA_SEND_KEY ?? "enter",
   }),
 );
 
@@ -303,13 +306,63 @@ try {
   await contentFrame.locator("html").evaluate(() => {
     window.dispatchEvent(new MessageEvent("message", { data: { type: "state", messages: [] } }));
   });
-  // Enter now sends (sendKey=enter): Shift+Enter keeps a newline.
+  // Send key behaviour (from settings.json, see above). The UI mirrors outbound messages on
+  // `evir-qa-out` when the tap is on.
+  await contentFrame.locator("html").evaluate(() => {
+    window.__evirQaTap = true;
+    window.__qaOut = [];
+    window.addEventListener("evir-qa-out", (event) => {
+      window.__qaOut.push(event.detail);
+      if (event.detail.type === "error") (window.__qaErrors ??= []).push(event.detail);
+    });
+  });
+  const drained = async () =>
+    contentFrame.locator("html").evaluate(() => {
+      const out = window.__qaOut;
+      window.__qaOut = [];
+      return out;
+    });
+  const sent = async () => (await drained()).filter((message) => message.type === "send");
+  // Any runtime error in the webview (e.g. an undefined reference in a handler) fails the run.
+  const assertNoRuntimeErrors = async () => {
+    const errors = await contentFrame.locator("html").evaluate(() => window.__qaErrors);
+    if (errors?.length) throw new Error("webview runtime error(s): " + JSON.stringify(errors));
+  };
+  const enterSends = process.env.EVIR_QA_SEND_KEY !== "mod+enter";
+
   await contentFrame.locator("#prompt").fill("line one");
   await contentFrame.locator("#prompt").press("Shift+Enter");
   await contentFrame.locator("#prompt").type("line two");
   const ta = await contentFrame.locator("#prompt").inputValue();
   if (!/line one\nline two/.test(ta))
     throw new Error("Shift+Enter should insert a newline: " + JSON.stringify(ta));
+  if ((await sent()).length !== 0) throw new Error("Shift+Enter must not send");
+
+  // IME: the Enter that confirms a candidate must not send.
+  await contentFrame.locator("#prompt").fill("中文");
+  await contentFrame
+    .locator("#prompt")
+    .evaluate((node) =>
+      node.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      ),
+    );
+  if ((await sent()).length !== 0) throw new Error("Enter during IME composition must not send");
+
+  if (enterSends) {
+    await contentFrame.locator("#prompt").fill("line one\nline two");
+    await contentFrame.locator("#prompt").press("Enter");
+    const afterEnter = await sent();
+    if (afterEnter.length !== 1 || !/line one\nline two/.test(afterEnter[0].text))
+      throw new Error("Enter should send the draft: " + JSON.stringify(afterEnter));
+  }
+  // (mod+enter semantics are pinned by the enterAction unit tests; the EVIR_QA_SEND_KEY=mod+enter
+  // run exists for the hint text in screenshots — the host's first state can land after our keystrokes.)
+  await assertNoRuntimeErrors();
+  await contentFrame.locator("html").evaluate(() => {
+    window.__evirQaTap = false;
+  });
+  await contentFrame.locator("#prompt").fill("");
 
   await contentFrame.locator("#agent-mode").click();
   await contentFrame.locator("#mode-warning").waitFor({ state: "visible" });

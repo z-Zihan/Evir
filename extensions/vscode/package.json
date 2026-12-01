@@ -237,10 +237,10 @@
             "enter"
           ],
           "enumDescriptions": [
-            "⌘/Ctrl + Enter sends; Enter inserts a newline",
-            "Enter sends; Shift+Enter inserts a newline"
+            "Enter sends; Shift+Enter inserts a newline",
+            "⌘/Ctrl + Enter sends; Enter inserts a newline"
           ],
-          "default": "mod+enter",
+          "default": "enter",
           "description": "Keyboard shortcut that sends a message."
         },
         "evir.agent.maxSteps": {

@@ -326,6 +326,8 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     </form>
   </dialog>
   <script nonce="${token}">
+    // Surface runtime errors to the test harness (a ReferenceError inside a handler is otherwise silent).
+    window.addEventListener("error", (event) => { if (window.__evirQaTap) window.dispatchEvent(new CustomEvent("evir-qa-out", { detail: { type: "error", message: String(event.message), source: event.filename, line: event.lineno } })); });
     const vscode = acquireVsCodeApi();
     const labels = ${labels};
     const state = { configured: false, config: undefined, profiles: [], activeProfileId: undefined, hasApiKey: false, messages: [], sessions: [], activeSessionId: undefined, activeTitle: "", running: false, mode: "ask", workspaceTrusted: false, workspaceLocal: false, workspaceName: undefined, settings: { language: "auto", sendKey: "mod+enter", maxSteps: 10, showActivity: true }, loadError: undefined };
@@ -339,7 +341,11 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     let fbHasToken = false;
     dialog.addEventListener("close", () => { configDismissed = true; });
 
-    function post(message) { vscode.postMessage(message); }
+    function post(message) {
+      vscode.postMessage(message);
+      // Test tap: the QA harness mirrors outbound messages so it can assert on what the UI sends.
+      if (window.__evirQaTap) window.dispatchEvent(new CustomEvent("evir-qa-out", { detail: message }));
+    }
     function setStatus(message, level = "info") {
       const node = byId("status"); node.textContent = message; node.className = level === "error" ? "status error" : "status";
     }
@@ -518,10 +524,17 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     byId("ask-mode").addEventListener("click", () => { state.mode = "ask"; updateModeAvailability(); post({ type: "set-mode", mode: "ask" }); });
     byId("agent-mode").addEventListener("click", () => { if (!byId("agent-mode").disabled) { state.mode = "agent"; updateModeAvailability(); post({ type: "set-mode", mode: "agent" }); } });
     byId("send").addEventListener("click", sendPrompt); byId("stop").addEventListener("click", () => post({ type: "stop" }));
+    // Mirrors enterAction() in composer-reference.ts (the webview script cannot import; keep in sync).
+    function enterAction({ sendKey, shiftKey, modKey, isComposing }) {
+      if (isComposing) return "ignore"; // IME candidate confirmation
+      if (modKey) return "send"; // ⌘/Ctrl+Enter always sends
+      if (sendKey === "mod+enter") return "newline";
+      return shiftKey ? "newline" : "send";
+    }
     prompt.addEventListener("keydown", (event) => {
-      const mod = event.metaKey || event.ctrlKey;
-      if (state.settings.sendKey === "enter") { if (event.key === "Enter" && !event.shiftKey && !mod) { event.preventDefault(); sendPrompt(); } }
-      else if (event.key === "Enter" && mod) { event.preventDefault(); sendPrompt(); }
+      if (event.key !== "Enter") return;
+      const action = enterAction({ sendKey: state.settings.sendKey, shiftKey: event.shiftKey, modKey: event.metaKey || event.ctrlKey, isComposing: event.isComposing || event.keyCode === 229 });
+      if (action === "send") { event.preventDefault(); sendPrompt(); }
     });
     for (const button of document.querySelectorAll(".example")) button.addEventListener("click", () => { prompt.value = button.textContent || ""; prompt.focus(); });
     byId("setting-default-mode").addEventListener("change", () => post({ type: "update-setting", key: "evir.defaultMode", value: byId("setting-default-mode").value }));

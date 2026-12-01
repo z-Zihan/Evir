@@ -743,11 +743,11 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   } {
     const c = vscode.workspace.getConfiguration("evir");
     const language = c.get<string>("language", "auto");
-    const sendKey = c.get<string>("sendKey", "mod+enter");
+    const sendKey = c.get<string>("sendKey", "enter");
     const mode = c.get<string>("defaultMode", "agent");
     return {
       language: language === "en" || language === "zh" ? language : "auto",
-      sendKey: sendKey === "enter" ? "enter" : "mod+enter",
+      sendKey: sendKey === "mod+enter" ? "mod+enter" : "enter",
       maxSteps: Math.min(50, Math.max(1, Number(c.get<number>("agent.maxSteps", 10)) || 10)),
       showActivity: c.get<boolean>("agent.showActivity", true),
       defaultMode: mode === "ask" ? "ask" : "agent",

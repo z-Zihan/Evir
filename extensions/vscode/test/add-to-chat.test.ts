@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatSelectionReference } from "../src/composer-reference";
+import { enterAction, formatSelectionReference } from "../src/composer-reference";
 
 describe("addToChat reference", () => {
   it("formats a short selection as path:line plus a fenced snippet", () => {
@@ -19,5 +19,28 @@ describe("addToChat reference", () => {
 
   it("keeps Windows line endings from leaking into the snippet", () => {
     expect(formatSelectionReference("a.ts", 1, "x\r\ny")).toContain("```\nx\ny\n```");
+  });
+});
+
+describe("composer Enter behaviour", () => {
+  const base = { sendKey: "enter", shiftKey: false, modKey: false, isComposing: false };
+
+  it("Enter sends by default; Shift+Enter is a newline", () => {
+    expect(enterAction(base)).toBe("send");
+    expect(enterAction({ ...base, shiftKey: true })).toBe("newline");
+  });
+
+  it("Cmd/Ctrl+Enter always sends, even in mod+enter mode", () => {
+    expect(enterAction({ ...base, modKey: true })).toBe("send");
+    expect(enterAction({ ...base, sendKey: "mod+enter", modKey: true })).toBe("send");
+  });
+
+  it("under mod+enter a plain Enter is a newline", () => {
+    expect(enterAction({ ...base, sendKey: "mod+enter" })).toBe("newline");
+  });
+
+  it("never sends while an IME composition is in progress", () => {
+    expect(enterAction({ ...base, isComposing: true })).toBe("ignore");
+    expect(enterAction({ ...base, modKey: true, isComposing: true })).toBe("ignore");
   });
 });
