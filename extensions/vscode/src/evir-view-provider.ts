@@ -3,12 +3,23 @@ import { AgentRunner, type ApprovalRequest } from "./agent-runner";
 import { ChangeTracker } from "./change-tracker";
 import { ConversationStore } from "./conversation-store";
 import { resolveLanguage, setLanguageResolver, strings } from "./localization";
+import {
+  buildIssueBody,
+  buildIssueUrl,
+  createIssue,
+  diagnosticsMarkdown,
+  issueUrlOf,
+} from "./feedback";
 import { ProviderClient } from "./provider-client";
 import { ProviderStore } from "./provider-store";
-import type { ConversationMode, HostMessage, ProviderConfig } from "./types";
+import type { ConversationMode, HostMessage, ProviderConfig, ProviderDraft } from "./types";
 import { webviewMessageSchema } from "./types";
 import { webviewHtml } from "./webview-html";
 import { WorkspaceTools } from "./workspace-tools";
+
+const FEEDBACK_REPO = "z-Zihan/Evir";
+const FEEDBACK_LABELS = ["feedback"];
+const SECRET_FEEDBACK_TOKEN = "evir.feedback.githubToken";
 
 export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   static readonly viewId = "evir.chatView";
@@ -34,6 +45,13 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       vscode.workspace.onDidChangeWorkspaceFolders(() => void this.sendState()),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration("evir.language")) this.relocalize();
+        if (
+          event.affectsConfiguration("evir.defaultMode") ||
+          event.affectsConfiguration("evir.sendKey") ||
+          event.affectsConfiguration("evir.agent")
+        ) {
+          void this.sendState();
+        }
       }),
     );
   }
@@ -103,9 +121,106 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return vscode.commands.executeCommand("workbench.action.moveView", EvirViewProvider.viewId);
   }
 
-  async openConfiguration(): Promise<void> {
+  async openConfiguration(editId?: string): Promise<void> {
     await this.reveal();
-    await this.post({ type: "open-config" });
+    await this.post({ type: "open-config", ...(editId ? { editId } : {}) });
+  }
+
+  async openSettings(): Promise<void> {
+    await this.reveal();
+    await this.post({ type: "open-settings" });
+  }
+
+  /** QuickPick to switch the active model profile from the command palette. */
+  async selectProfile(): Promise<void> {
+    await this.providerStore.whenReady();
+    const profiles = this.providerStore.list();
+    if (!profiles.length) {
+      await this.openConfiguration();
+      return;
+    }
+    const text = strings();
+    const picked = await vscode.window.showQuickPick(
+      [
+        ...profiles.map((p) => ({
+          label: `${p.id === this.providerStore.activeProfileId ? "$(check) " : ""}${p.name}`,
+          description: `${p.modelId} · ${p.protocolId}${p.reasoningEffort !== "off" ? ` · ${text.reasoning}: ${p.reasoningEffort}` : ""}`,
+          id: p.id,
+        })),
+        { label: "$(add) " + text.manageModels, id: "" },
+      ],
+      { title: text.selectModel, matchOnDescription: true },
+    );
+    if (!picked) return;
+    if (!picked.id) {
+      await this.openConfiguration();
+      return;
+    }
+    await this.providerStore.selectProfile(picked.id);
+    await this.sendState();
+  }
+
+  // ---------- feedback ----------
+
+  async setFeedbackToken(token: string): Promise<void> {
+    if (token) await this.context.secrets.store(SECRET_FEEDBACK_TOKEN, token);
+    else await this.context.secrets.delete(SECRET_FEEDBACK_TOKEN);
+    await this.post({ type: "feedback-token", hasToken: !!token });
+  }
+
+  private feedbackDiagnostics(include: boolean): string | undefined {
+    if (!include) return undefined;
+    const ext = vscode.extensions.getExtension("zZihan.evir");
+    return diagnosticsMarkdown({
+      extensionVersion:
+        (ext?.packageJSON as { version?: string } | undefined)?.version ?? "unknown",
+      vscodeVersion: vscode.version,
+      os:
+        process.platform === "darwin"
+          ? "macOS"
+          : process.platform === "win32"
+            ? "Windows"
+            : "Linux",
+      arch: process.arch,
+      locale: vscode.env.language,
+      profiles: this.providerStore.list().length,
+      protocols: [...new Set(this.providerStore.list().map((p) => p.protocolId))],
+      settings: this.readSettings(),
+    });
+  }
+
+  async submitFeedback(title: string, feedback: string, includeDiag: boolean): Promise<void> {
+    const text = strings();
+    const cleanTitle = title.trim().slice(0, 120);
+    if (!cleanTitle) {
+      await this.notice("warning", text.feedbackTitleRequired);
+      return;
+    }
+    const body = buildIssueBody(feedback, this.feedbackDiagnostics(includeDiag));
+    const token = await this.context.secrets.get(SECRET_FEEDBACK_TOKEN);
+    if (!token) {
+      await vscode.env.clipboard.writeText(body);
+      await vscode.env.openExternal(
+        vscode.Uri.parse(buildIssueUrl(FEEDBACK_REPO, cleanTitle, body, FEEDBACK_LABELS)),
+      );
+      await this.notice("info", text.feedbackOpened);
+      return;
+    }
+    await this.notice("info", text.feedbackSending);
+    try {
+      const issue = await createIssue(FEEDBACK_REPO, cleanTitle, body, FEEDBACK_LABELS, token);
+      const action = await vscode.window.showInformationMessage(
+        `${text.feedbackCreated} #${issue.number}`,
+        text.openIssue,
+      );
+      if (action === text.openIssue)
+        await vscode.env.openExternal(vscode.Uri.parse(issueUrlOf(FEEDBACK_REPO, issue.number)));
+    } catch (error) {
+      await this.notice(
+        "error",
+        `${text.feedbackFailed}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async newConversation(): Promise<void> {
@@ -154,10 +269,43 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const message = parsed.data;
       if (message.type === "ready") await this.sendState();
       if (message.type === "configure") {
-        await this.providerStore.save(message.config, message.apiKey);
+        await this.providerStore.whenReady();
+        const profile = await this.providerStore.save(message.config, message.apiKey);
+        await this.providerStore.selectProfile(profile.id);
         await this.notice("info", text.configured);
         await this.sendState();
       }
+      if (message.type === "select-profile") {
+        await this.providerStore.whenReady();
+        await this.providerStore.selectProfile(message.id);
+        await this.sendState();
+      }
+      if (message.type === "delete-profile") {
+        await this.providerStore.whenReady();
+        await this.providerStore.deleteProfile(message.id);
+        await this.sendState();
+      }
+      if (message.type === "reset-profiles") {
+        await this.providerStore.whenReady();
+        await this.providerStore.reset();
+        await this.sendState();
+      }
+      if (message.type === "edit-profile") {
+        await this.post({ type: "open-config", editId: message.id });
+      }
+      if (message.type === "update-setting") {
+        const value =
+          message.key === "evir.agent.maxSteps"
+            ? Math.min(50, Math.max(1, Math.round(Number(message.value) || 10)))
+            : message.value;
+        await vscode.workspace
+          .getConfiguration("evir")
+          .update(message.key.replace(/^evir\./, ""), value, vscode.ConfigurationTarget.Global);
+        await this.sendState();
+      }
+      if (message.type === "feedback")
+        await this.submitFeedback(message.title, message.body, message.includeDiagnostics);
+      if (message.type === "feedback-token") await this.setFeedbackToken(message.token);
       if (message.type === "test-provider") {
         await this.testProvider(message.config, message.apiKey);
       }
@@ -177,9 +325,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
   }
 
-  private async testProvider(config: ProviderConfig, apiKeyInput: string): Promise<void> {
+  private async testProvider(config: ProviderDraft, apiKeyInput: string): Promise<void> {
     const text = strings();
-    const savedKey = await this.providerStore.getApiKey();
+    const savedKey = await this.providerStore.getApiKey(config.id);
     const apiKey =
       apiKeyInput.trim() || savedKey || (config.protocolId === "ollama-native" ? "local" : "");
     if (!apiKey) {
@@ -239,6 +387,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               signal: controller.signal,
               onDelta,
               requestApproval: (request) => this.requestApproval(request, controller.signal),
+              maxSteps: this.readSettings().maxSteps,
+              modelOptions: this.modelOptions(credentials.config),
               onEvent: (event) => {
                 const seq = (activitySeq += 1);
                 if (event.kind === "approval-waiting") {
@@ -279,6 +429,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               undefined,
               controller.signal,
               onDelta,
+              this.modelOptions(credentials.config),
             );
       const status =
         controller.signal.aborted || result.stopped
@@ -341,6 +492,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private async credentials(): Promise<{ config: ProviderConfig; apiKey: string } | undefined> {
+    await this.providerStore.whenReady();
     const config = this.providerStore.getConfig();
     const apiKey = await this.providerStore.getApiKey();
     if (!config) return undefined;
@@ -348,7 +500,31 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return { config, apiKey: apiKey ?? "local" };
   }
 
+  private readSettings() {
+    const c = vscode.workspace.getConfiguration("evir");
+    const language = c.get<string>("language", "auto");
+    const sendKey = c.get<string>("sendKey", "mod+enter");
+    return {
+      language: language === "en" || language === "zh" ? language : "auto",
+      sendKey: sendKey === "enter" ? "enter" : "mod+enter",
+      maxSteps: Math.min(50, Math.max(1, Number(c.get<number>("agent.maxSteps", 10)) || 10)),
+      showActivity: c.get<boolean>("agent.showActivity", true),
+    };
+  }
+
+  /** Per-request model controls for a profile (none when the user kept the defaults). */
+  private modelOptions(
+    profile: ProviderConfig,
+  ): { reasoningEffort?: "low" | "medium" | "high"; temperature?: number } | undefined {
+    if (profile.reasoningEffort === "off" && profile.temperature === undefined) return undefined;
+    return {
+      ...(profile.reasoningEffort !== "off" ? { reasoningEffort: profile.reasoningEffort } : {}),
+      ...(profile.temperature !== undefined ? { temperature: profile.temperature } : {}),
+    };
+  }
+
   private async sendState(mode?: ConversationMode): Promise<void> {
+    await this.providerStore.whenReady();
     const config = this.providerStore.getConfig();
     const apiKey = await this.providerStore.getApiKey();
     const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
@@ -360,7 +536,15 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       type: "state",
       configured,
       ...(config ? { config } : {}),
+      profiles: this.providerStore
+        .list()
+        .map((p) => ({ id: p.id, name: p.name, modelId: p.modelId, protocolId: p.protocolId })),
+      activeProfileId: this.providerStore.activeProfileId,
       hasApiKey: Boolean(apiKey),
+      settings: this.readSettings(),
+      ...(this.providerStore.getLoadError()
+        ? { loadError: this.providerStore.getLoadError() }
+        : {}),
       messages: [...this.conversationStore.list()],
       running: Boolean(this.controller),
       ...(workspaceFolder ? { workspaceName: workspaceFolder.name } : {}),

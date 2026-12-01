@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { geminiGenerationConfig } from "./request-options";
 import type { ProtocolAdapterId } from "../types";
 import {
   ProviderErrorType,
   type ProtocolAdapter,
   type ProviderError,
   type ProviderStreamEvent,
+  type ProviderStreamOptions,
 } from "../stream-events";
 import { asNumber, asRecord, asString, dataLines, mapThrownError } from "./openai-chat-utils";
 import { geminiRequestMessages, geminiResponseError, uuid } from "./gemini-utils";
@@ -76,6 +78,7 @@ export class GeminiClient implements ProtocolAdapter {
     messages: unknown[];
     tools?: unknown[];
     signal?: AbortSignal;
+    options?: ProviderStreamOptions;
   }): AsyncIterable<ProviderStreamEvent> {
     const responseId = uuid();
     let streamStarted = false;
@@ -83,7 +86,12 @@ export class GeminiClient implements ProtocolAdapter {
       const response = await this.request(
         params.modelId,
         true,
-        geminiRequestMessages(params.messages),
+        {
+          ...geminiRequestMessages(params.messages),
+          ...(geminiGenerationConfig(params.options)
+            ? { generationConfig: geminiGenerationConfig(params.options) }
+            : {}),
+        },
         params.signal,
       );
       if (!response.ok) {

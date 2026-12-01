@@ -7,6 +7,9 @@ A clean, **local-first AI agent and assistant** for VS Code that runs on **your 
 ## Features
 
 - **Ask** — streaming conversation about your code with cancellation and local history.
+- **Several model profiles** — keep e.g. a fast model, a deep model and a local Ollama side by side; switch from the toolbar or **Evir: Select Model**, manage them in **Evir: Manage Models**. Each profile has its own key, **reasoning effort** (off / low / medium / high) and optional temperature, mapped to OpenAI `reasoning_effort`, Responses `reasoning.effort`, Anthropic `thinking`, Gemini `thinkingConfig` and Ollama `think`.
+- **Settings dialog** (⚙) — default mode, interface language (`auto` / English / 中文), send shortcut (⌘/Ctrl+Enter or Enter), Agent step limit, tool activity visibility — and a **Feedback** box that files a GitHub issue (prefilled in your browser, or created directly when you paste a GitHub token with *Issues: read and write*).
+- **The composer stays put** — the input and Send / Stop buttons are pinned to the bottom of the view no matter how long the conversation gets.
 - **Agent** — in a trusted local workspace, a tool-capable model can list and read files, search the workspace, inspect Git, write files and run commands. Every write and every command needs a per-call approval; the safe choice (`Deny`) is focused first.
 - **Bring your own model** — OpenAI Chat Completions, OpenAI-compatible Chat (DeepSeek, Qwen, Moonshot, Zhipu GLM, OpenRouter, LM Studio, …), OpenAI Responses, Anthropic Messages, Gemini GenerateContent and Ollama. Pick a protocol, base URL, model ID and API key, test the connection, save.
 - **Undo the last write** — the last file write keeps a local snapshot; **Evir: Show Last Change** opens a diff and **Evir: Revert Last Change** rolls it back.
@@ -21,16 +24,22 @@ From the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?
 
 1. Click the **Evir** icon in the Activity Bar (or run **Evir: Open Assistant**).
 2. Choose a protocol, Base URL, model ID and API key. Tick **This model supports tool calling** if you plan to use Agent.
-3. **Test connection**, then **Save**.
-4. Use **Ask** for conversation without workspace access. Switch to **Agent** in a trusted workspace to let the model work on files.
+3. **Test connection**, then **Save**. Add more profiles later with **Save as new** (e.g. a cheap model for quick questions and a stronger one with reasoning on).
+4. Use **Ask** for conversation without workspace access — Ask does **not** read your project. Switch to **Agent** in a trusted local workspace (and a tool-calling model) to let Evir list, read, search and edit files. If Agent stays disabled, the reason is shown above the input (no workspace, untrusted workspace, remote workspace, or the model is not marked tool-capable).
 
 ![Provider configuration](docs/screenshot-configure-dark.png)
 
-## Language
+![Provider dialog](docs/screenshot-configure-dark.png)
 
-The interface follows your VS Code display language by default (Chinese for `zh*`, English otherwise). Force one with the **Evir: Language** setting (`evir.language`: `auto`, `en`, `zh`).
+## Settings
 
-![Provider configuration in Chinese](docs/screenshot-configure-zh.png)
+The ⚙ button opens the settings dialog: default mode, **language** (`auto` follows the VS Code display language, Chinese for `zh*`; or force English / 中文), the **send shortcut** (`⌘/Ctrl+Enter`, or `Enter` with `Shift+Enter` for a new line), the **Agent step limit**, tool-activity visibility and the **Feedback** box. Everything is stored in VS Code settings under `evir.*`.
+
+![Settings dialog](docs/screenshot-settings-dark.png)
+
+## Feedback
+
+The settings dialog has a **Feedback** box (or run **Evir: Feedback**): title, text, optional anonymized diagnostics (versions, OS, non-private settings — never keys, base URLs or conversations). Without a token it opens a prefilled GitHub issue in your browser; with a GitHub token that has *Issues: read and write* on this repository (stored in SecretStorage) the issue is created directly. Issues land at [z-Zihan/Evir/issues](https://github.com/z-Zihan/Evir/issues) with the `feedback` label.
 
 ## Where the view opens
 
@@ -45,6 +54,10 @@ Evir lives in the Activity Bar by default. Drag its header anywhere, right-click
 - Workspace content read by Agent may be sent to the provider you configured. Evir never switches providers silently.
 
 ![A conversation with tool activity](docs/screenshot-chat-dark.png)
+
+## Saved models are never lost silently
+
+Profiles are stored in a versioned blob. If it ever fails validation (schema change, manual edit), the view shows the error with a **Reset profiles** button and keeps the raw data instead of pretending nothing is configured. The pre-0.2 single configuration migrates automatically on first launch.
 
 ## Current scope and limitations
 

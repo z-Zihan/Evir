@@ -1,6 +1,16 @@
 import { z } from "zod";
 
-export const providerConfigSchema = z.object({
+export const reasoningEffortSchema = z.enum(["off", "low", "medium", "high"]);
+export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
+
+/**
+ * A saved model profile. The extension keeps several (e.g. "fast", "deep", "local") and
+ * switches between them from the toolbar; `reasoningEffort` / `temperature` are optional
+ * per-request controls mapped to each protocol.
+ */
+export const providerProfileSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(40),
   protocolId: z.enum([
     "openai-chat-completions",
     "openai-compatible-chat",
@@ -12,9 +22,16 @@ export const providerConfigSchema = z.object({
   baseUrl: z.string().url(),
   modelId: z.string().trim().min(1).max(200),
   toolCalling: z.boolean(),
+  reasoningEffort: reasoningEffortSchema.default("off"),
+  temperature: z.number().min(0).max(2).optional(),
 });
 
-export type ProviderConfig = z.infer<typeof providerConfigSchema>;
+export type ProviderProfile = z.infer<typeof providerProfileSchema>;
+
+/** Legacy alias used across the extension. */
+export type ProviderConfig = ProviderProfile;
+export const providerConfigSchema = providerProfileSchema;
+
 export type ConversationMode = "ask" | "agent";
 
 export interface ConversationMessage {
@@ -26,9 +43,17 @@ export interface ConversationMessage {
   name?: string | undefined;
 }
 
+/** Shape submitted by the settings dialog (no id yet when creating). */
+export const providerDraftSchema = providerProfileSchema.omit({ id: true }).extend({
+  id: z.string().min(1).max(64).optional(),
+});
+export type ProviderDraft = z.infer<typeof providerDraftSchema>;
+/** Input shape (reasoningEffort still optional before defaults apply). */
+export type ProviderDraftInput = z.input<typeof providerDraftSchema>;
+
 const configureMessageSchema = z.object({
   type: z.literal("configure"),
-  config: providerConfigSchema,
+  config: providerDraftSchema,
   apiKey: z.string().max(4096),
 });
 
@@ -37,7 +62,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
   configureMessageSchema,
   z.object({
     type: z.literal("test-provider"),
-    config: providerConfigSchema,
+    config: providerDraftSchema,
     apiKey: z.string().max(4096),
   }),
   z.object({
@@ -49,6 +74,28 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("new-conversation") }),
   z.object({ type: z.literal("approve"), requestId: z.string().uuid() }),
   z.object({ type: z.literal("deny"), requestId: z.string().uuid() }),
+  z.object({ type: z.literal("select-profile"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("delete-profile"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("reset-profiles") }),
+  z.object({ type: z.literal("edit-profile"), id: z.string().min(1).max(64) }),
+  z.object({
+    type: z.literal("update-setting"),
+    key: z.enum([
+      "evir.defaultMode",
+      "evir.language",
+      "evir.sendKey",
+      "evir.agent.maxSteps",
+      "evir.agent.showActivity",
+    ]),
+    value: z.union([z.string(), z.number(), z.boolean()]),
+  }),
+  z.object({
+    type: z.literal("feedback"),
+    title: z.string().min(1).max(120),
+    body: z.string().max(10_000),
+    includeDiagnostics: z.boolean(),
+  }),
+  z.object({ type: z.literal("feedback-token"), token: z.string().max(4096) }),
 ]);
 
 export type WebviewMessage = z.infer<typeof webviewMessageSchema>;
@@ -57,7 +104,9 @@ export type HostMessage =
   | {
       type: "state";
       configured: boolean;
-      config?: ProviderConfig;
+      config?: ProviderProfile;
+      profiles: Array<{ id: string; name: string; modelId: string; protocolId: string }>;
+      activeProfileId?: string | undefined;
       hasApiKey: boolean;
       messages: ConversationMessage[];
       running: boolean;
@@ -65,6 +114,13 @@ export type HostMessage =
       workspaceTrusted: boolean;
       workspaceLocal: boolean;
       mode: ConversationMode;
+      settings: {
+        language: "auto" | "en" | "zh";
+        sendKey: "mod+enter" | "enter";
+        maxSteps: number;
+        showActivity: boolean;
+      };
+      loadError?: string | undefined;
     }
   | { type: "stream-start"; messageId: string }
   | { type: "stream-delta"; messageId: string; content: string }
@@ -85,12 +141,14 @@ export type HostMessage =
       approved?: boolean;
       reason?: string;
     }
-  | { type: "notice"; level: "info" | "warning" | "error"; message: string }
-  | { type: "open-config" }
   | {
       type: "approval";
       requestId: string;
       title: string;
       detail: string;
       risk: "write" | "execute";
-    };
+    }
+  | { type: "notice"; level: "info" | "warning" | "error"; message: string }
+  | { type: "open-config"; editId?: string | undefined }
+  | { type: "open-settings" }
+  | { type: "feedback-token"; hasToken: boolean };

@@ -2,7 +2,7 @@
   "name": "evir",
   "displayName": "Evir — local-first AI agent (bring your own model)",
   "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "zZihan",
   "license": "MIT",
   "repository": {
@@ -46,7 +46,10 @@
     "onCommand:evir.newConversation",
     "onCommand:evir.stop",
     "onCommand:evir.showLastDiff",
-    "onCommand:evir.revertLastChange"
+    "onCommand:evir.revertLastChange",
+    "onCommand:evir.settings",
+    "onCommand:evir.selectProfile",
+    "onCommand:evir.feedback"
   ],
   "contributes": {
     "viewsContainers": {
@@ -83,7 +86,8 @@
       },
       {
         "command": "evir.configureProvider",
-        "title": "Evir: Configure Provider"
+        "title": "Evir: Manage Models",
+        "icon": "$(settings)"
       },
       {
         "command": "evir.newConversation",
@@ -102,10 +106,30 @@
       {
         "command": "evir.revertLastChange",
         "title": "Evir: Revert Last Change"
+      },
+      {
+        "command": "evir.settings",
+        "title": "Evir: Settings",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "evir.selectProfile",
+        "title": "Evir: Select Model",
+        "icon": "$(server-environment)"
+      },
+      {
+        "command": "evir.feedback",
+        "title": "Evir: Feedback",
+        "icon": "$(comment)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "evir.selectProfile",
+          "when": "view == evir.chatView",
+          "group": "navigation@0"
+        },
         {
           "command": "evir.openInEditor",
           "when": "view == evir.chatView",
@@ -149,6 +173,31 @@
           ],
           "default": "auto",
           "markdownDescription": "Interface language of the Evir view and its messages. `auto` follows the VS Code display language."
+        },
+        "evir.sendKey": {
+          "type": "string",
+          "enum": [
+            "mod+enter",
+            "enter"
+          ],
+          "enumDescriptions": [
+            "⌘/Ctrl + Enter sends; Enter inserts a newline",
+            "Enter sends; Shift+Enter inserts a newline"
+          ],
+          "default": "mod+enter",
+          "description": "Keyboard shortcut that sends a message."
+        },
+        "evir.agent.maxSteps": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 50,
+          "description": "Maximum number of tool-call rounds for one Agent request."
+        },
+        "evir.agent.showActivity": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Agent tool activity timeline above the composer."
         }
       }
     }

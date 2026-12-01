@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { anthropicOptions } from "./request-options";
 import type { ProtocolAdapterId } from "../types";
 import {
   ProviderErrorType,
   type ProtocolAdapter,
   type ProviderError,
   type ProviderStreamEvent,
+  type ProviderStreamOptions,
 } from "../stream-events";
 import {
   asNumber,
@@ -118,6 +120,7 @@ export class AnthropicMessagesClient implements ProtocolAdapter {
     messages: unknown[];
     tools?: unknown[];
     signal?: AbortSignal;
+    options?: ProviderStreamOptions;
   }): AsyncIterable<ProviderStreamEvent> {
     let responseId = uuid();
     let finishReason = "stop";
@@ -127,7 +130,8 @@ export class AnthropicMessagesClient implements ProtocolAdapter {
       const response = await this.request(
         {
           model: params.modelId,
-          max_tokens: 4096,
+          ...anthropicOptions(params.options).body,
+          max_tokens: anthropicOptions(params.options).maxTokens,
           ...requestMessages(params.messages),
           stream: true,
         },

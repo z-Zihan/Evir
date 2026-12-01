@@ -5,7 +5,9 @@ import {
   type ProtocolAdapter,
   type ProviderError,
   type ProviderStreamEvent,
+  type ProviderStreamOptions,
 } from "../stream-events";
+import { ollamaOptions } from "./request-options";
 import {
   asNumber as number,
   asRecord as record,
@@ -149,6 +151,7 @@ export class OllamaClient implements ProtocolAdapter {
     messages: unknown[];
     tools?: unknown[];
     signal?: AbortSignal;
+    options?: ProviderStreamOptions;
   }): AsyncIterable<ProviderStreamEvent> {
     const responseId = uuid();
     let finishReason = "stop";
@@ -164,6 +167,7 @@ export class OllamaClient implements ProtocolAdapter {
           messages: params.messages,
           ...(includeTools ? { tools: params.tools } : {}),
           stream: true,
+          ...ollamaOptions(params.options),
         }),
         ...(params.signal ? { signal: params.signal } : {}),
       });

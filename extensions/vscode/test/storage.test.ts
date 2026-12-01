@@ -38,6 +38,7 @@ function contextFixture() {
 }
 
 const validConfig = {
+  name: "Default",
   protocolId: "openai-compatible-chat" as const,
   baseUrl: "https://example.com/v1",
   modelId: "example-model",
@@ -46,10 +47,10 @@ const validConfig = {
 
 describe("extension input validation", () => {
   it("accepts supported provider configuration and rejects unsafe UI messages", () => {
-    expect(providerConfigSchema.safeParse(validConfig).success).toBe(true);
-    expect(providerConfigSchema.safeParse({ ...validConfig, baseUrl: "not a url" }).success).toBe(
-      false,
-    );
+    expect(providerConfigSchema.safeParse({ id: "p1", ...validConfig }).success).toBe(true);
+    expect(
+      providerConfigSchema.safeParse({ id: "p1", ...validConfig, baseUrl: "not a url" }).success,
+    ).toBe(false);
     expect(webviewMessageSchema.safeParse({ type: "send", text: "", mode: "agent" }).success).toBe(
       false,
     );
@@ -60,23 +61,98 @@ describe("extension input validation", () => {
 });
 
 describe("ProviderStore", () => {
-  it("keeps provider metadata and API keys in separate storage", async () => {
+  it("keeps profile metadata and API keys in separate storage and selects the saved profile", async () => {
     const fixture = contextFixture();
     const store = new ProviderStore(fixture.context);
-    await store.save(validConfig, "secret-value");
+    await store.whenReady();
+    const profile = await store.save(validConfig, "secret-value");
 
-    expect(store.getConfig()).toEqual(validConfig);
+    expect(store.getConfig()).toEqual(profile);
+    expect(profile.reasoningEffort).toBe("off");
+    expect(store.activeProfileId).toBe(profile.id);
     expect(await store.getApiKey()).toBe("secret-value");
     expect(JSON.stringify([...fixture.global.values()])).not.toContain("secret-value");
-    expect(fixture.secrets.get("evir.provider.apiKey")).toBe("secret-value");
+    expect(fixture.secrets.get(`evir.provider.apiKey.${profile.id}`)).toBe("secret-value");
+  });
+
+  it("keeps several profiles, switches between them and keeps each key separate", async () => {
+    const fixture = contextFixture();
+    const store = new ProviderStore(fixture.context);
+    await store.whenReady();
+    const fast = await store.save({ ...validConfig, name: "fast", modelId: "small" }, "key-fast");
+    const deep = await store.save(
+      { ...validConfig, name: "deep", modelId: "big", reasoningEffort: "high" },
+      "key-deep",
+    );
+    expect(store.list().map((p) => p.id)).toEqual([fast.id, deep.id]);
+    expect(store.getConfig()?.id).toBe(fast.id);
+
+    await store.selectProfile(deep.id);
+    expect(store.getConfig()?.id).toBe(deep.id);
+    expect(store.getConfig()?.reasoningEffort).toBe("high");
+    expect(await store.getApiKey()).toBe("key-deep");
+
+    await store.deleteProfile(deep.id);
+    expect(store.list().map((p) => p.id)).toEqual([fast.id]);
+    expect(store.activeProfileId).toBe(fast.id);
+    expect(await store.getApiKey(deep.id)).toBeUndefined();
   });
 
   it("does not erase a saved key when the settings field is left blank", async () => {
     const fixture = contextFixture();
     const store = new ProviderStore(fixture.context);
-    await store.save(validConfig, "secret-value");
-    await store.save({ ...validConfig, modelId: "new-model" }, "");
+    await store.whenReady();
+    const profile = await store.save(validConfig, "secret-value");
+    await store.save({ ...validConfig, id: profile.id, modelId: "new-model" }, "");
     expect(await store.getApiKey()).toBe("secret-value");
+    expect(store.list()).toHaveLength(1);
+  });
+
+  it("migrates the legacy single configuration and its key on first load", async () => {
+    const fixture = contextFixture();
+    fixture.global.set("evir.provider.config", {
+      protocolId: "openai-compatible-chat",
+      baseUrl: "https://legacy.example.com/v1",
+      modelId: "legacy-model",
+      toolCalling: false,
+    });
+    fixture.secrets.set("evir.provider.apiKey", "legacy-key");
+    const store = new ProviderStore(fixture.context);
+    await store.whenReady();
+
+    expect(store.list()).toHaveLength(1);
+    const migrated = store.getConfig();
+    expect(migrated?.id).toBe("default");
+    expect(migrated?.modelId).toBe("legacy-model");
+    expect(migrated?.reasoningEffort).toBe("off");
+    expect(await store.getApiKey()).toBe("legacy-key");
+    expect(fixture.secrets.has("evir.provider.apiKey")).toBe(false);
+    expect(fixture.global.has("evir.provider.config")).toBe(false);
+  });
+
+  it("reports a load error instead of silently showing 'not configured' when stored data is invalid", async () => {
+    const fixture = contextFixture();
+    fixture.global.set("evir.provider.profiles", {
+      version: 2,
+      activeId: "p1",
+      profiles: [
+        {
+          id: "p1",
+          name: "broken",
+          protocolId: "openai-compatible-chat",
+          baseUrl: "not a url",
+          modelId: "m",
+          toolCalling: true,
+        },
+      ],
+    });
+    const store = new ProviderStore(fixture.context);
+    await store.whenReady();
+
+    expect(store.getConfig()).toBeUndefined();
+    expect(store.getLoadError()).toMatch(/baseUrl/);
+    // the raw blob is untouched so it can be repaired
+    expect(fixture.global.get("evir.provider.profiles")).toMatchObject({ version: 2 });
   });
 });
 

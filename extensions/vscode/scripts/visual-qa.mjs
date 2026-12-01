@@ -108,7 +108,9 @@ try {
   await contentFrame.locator("#provider-dialog").waitFor({ state: "visible", timeout: 10_000 });
   await iframe.screenshot({ path: screenshotPath("evir-config") });
 
-  await contentFrame.locator("#model").fill("qa-model");
+  await contentFrame.locator("#profile-name").fill("QA profile");
+  await contentFrame.locator("#model-input").fill("qa-model");
+  await contentFrame.locator("#reasoning").selectOption("medium");
   await contentFrame.locator("#api-key").fill("qa-temporary-key");
   await contentFrame.locator("#tool-calling").check();
   await contentFrame.getByRole("button", { name: /Save|保存/ }).click();
@@ -116,8 +118,8 @@ try {
   await contentFrame.locator("#open-config").waitFor({ state: "visible" });
   await iframe.screenshot({ path: screenshotPath("evir-empty") });
 
-  // The dialog is dismissable: settings opens it, ✕ closes it, a state refresh must not bring it back.
-  await contentFrame.locator("#settings").click();
+  // The dialog is dismissable: the empty-state button opens it, ✕ closes it, a state refresh must not bring it back.
+  await contentFrame.locator("#open-config").click();
   await contentFrame.locator("#provider-dialog").waitFor({ state: "visible" });
   await iframe.screenshot({ path: screenshotPath("evir-config") });
   await contentFrame.locator("#close-config").click();
@@ -134,6 +136,67 @@ try {
   await contentFrame.locator("#provider-dialog").waitFor({ state: "visible" });
   await contentFrame.locator("#cancel-config").click();
   await contentFrame.locator("#provider-dialog").waitFor({ state: "hidden" });
+
+  // Toolbar model picker reflects the saved profile.
+  const modelText = await contentFrame
+    .locator("#model")
+    .evaluate((node) => node.options[node.selectedIndex]?.textContent ?? "");
+  if (!/QA profile/.test(modelText))
+    throw new Error(`Model picker does not show the saved profile: ${modelText}`);
+
+  // Settings dialog: language / send key / step limit / activity / feedback.
+  await contentFrame.locator("#settings").click();
+  await contentFrame.locator("#settings-dialog").waitFor({ state: "visible" });
+  await iframe.screenshot({ path: screenshotPath("evir-settings") });
+  await contentFrame.locator("#setting-send-key").selectOption("enter");
+  await contentFrame.locator("#setting-max-steps").fill("6");
+  await contentFrame.locator("#setting-max-steps").press("Tab");
+  await contentFrame.locator("#close-settings").click();
+  await contentFrame.locator("#settings-dialog").waitFor({ state: "hidden" });
+
+  // The composer must stay pinned to the bottom with a long conversation.
+  await contentFrame.locator("html").evaluate(() => {
+    const send = (data) => window.dispatchEvent(new MessageEvent("message", { data }));
+    const messages = Array.from({ length: 12 }, (_, i) => ({
+      id: "long" + i,
+      role: i % 2 ? "assistant" : "user",
+      content:
+        "Long message " +
+        i +
+        ": " +
+        "a fairly long line of text to make the conversation scroll. ".repeat(12),
+    }));
+    send({
+      type: "state",
+      configured: true,
+      hasApiKey: true,
+      messages,
+      settings: { language: "en", sendKey: "enter", maxSteps: 6, showActivity: true },
+    });
+  });
+  const pinned = await contentFrame.locator("html").evaluate(() => {
+    const c = document.querySelector(".composer-wrap").getBoundingClientRect();
+    const s = document.querySelector("#send").getBoundingClientRect();
+    return {
+      composerBottom: Math.round(c.bottom),
+      sendVisible: s.top >= 0 && s.bottom <= window.innerHeight,
+      innerHeight: window.innerHeight,
+    };
+  });
+  if (pinned.composerBottom > pinned.innerHeight + 1 || !pinned.sendVisible) {
+    throw new Error(`Composer is not pinned to the bottom: ${JSON.stringify(pinned)}`);
+  }
+  await iframe.screenshot({ path: screenshotPath("evir-long") });
+  await contentFrame.locator("html").evaluate(() => {
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "state", messages: [] } }));
+  });
+  // Enter now sends (sendKey=enter): Shift+Enter keeps a newline.
+  await contentFrame.locator("#prompt").fill("line one");
+  await contentFrame.locator("#prompt").press("Shift+Enter");
+  await contentFrame.locator("#prompt").type("line two");
+  const ta = await contentFrame.locator("#prompt").inputValue();
+  if (!/line one\nline two/.test(ta))
+    throw new Error("Shift+Enter should insert a newline: " + JSON.stringify(ta));
 
   await contentFrame.locator("#agent-mode").click();
   await contentFrame.locator("#mode-warning").waitFor({ state: "visible" });
