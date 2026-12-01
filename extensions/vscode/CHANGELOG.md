@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- **Every control in the webview is now a shared component** — the hand-rolled `<button>`/`<input>`/`<select>` elements left over from the 0.4.0 migration are replaced by the desktop's `Button`, `Input`, `Textarea`, `Label`, `Checkbox`, `Badge` (through a small `primitives.tsx` layer: `IconButton`, `SendButton`, `Select`, `SelectInline`, `Field`). No element-level class lists in the views any more.
+- Accessibility: checkboxes carry an accessible name (Base UI renders a hidden input + a visible control; the label was only linked to the hidden one).
+
 ## 0.4.0
 
 - **The webview is now a React app built on the desktop's shadcn components** (React 19 + Tailwind 4 + Base UI, already in the repo — zero new runtime dependencies). Every colour, radius and font comes from VS Code's theme variables through one token layer, so light/dark/high-contrast themes and custom themes apply without any theme detection code. Bundle: ~250 KB JS + 45 KB CSS, fully inlined behind the CSP nonce.

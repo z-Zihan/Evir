@@ -133,7 +133,12 @@ try {
   await contentFrame.locator("#model-input").fill("qa-model");
   await contentFrame.locator("#reasoning").selectOption("medium");
   await contentFrame.locator("#api-key").fill("qa-temporary-key");
-  await contentFrame.locator("#tool-calling").check();
+  // Base UI Checkbox renders a hidden <input id> plus a visible role="checkbox" control; click the
+  // visible one (by its label text, as a user would) and read aria-checked.
+  const toolCalling = contentFrame.getByRole("checkbox", { name: /tool|工具/ });
+  await toolCalling.click();
+  if ((await toolCalling.getAttribute("aria-checked")) !== "true")
+    throw new Error("tool-calling checkbox did not toggle");
   await contentFrame.getByRole("button", { name: /Save|保存/ }).click();
   await contentFrame.locator("#provider-dialog").waitFor({ state: "hidden" });
   await contentFrame.locator("#open-config").waitFor({ state: "visible" });
