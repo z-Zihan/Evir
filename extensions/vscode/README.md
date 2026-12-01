@@ -8,7 +8,7 @@ A clean, **local-first AI agent and assistant** for VS Code that runs on **your 
 
 - **Ask** — streaming conversation about your code with cancellation and local history.
 - **Several model profiles** — keep e.g. a fast model, a deep model and a local Ollama side by side; switch from the toolbar or **Evir: Select Model**, manage them in **Evir: Manage Models**. Each profile has its own key, **reasoning effort** (off / low / medium / high) and optional temperature, mapped to OpenAI `reasoning_effort`, Responses `reasoning.effort`, Anthropic `thinking`, Gemini `thinkingConfig` and Ollama `think`.
-- **Settings dialog** (⚙) — default mode, interface language (`auto` / English / 中文), send shortcut (⌘/Ctrl+Enter or Enter), Agent step limit, tool activity visibility — and a **Feedback** box that files a GitHub issue (prefilled in your browser, or created directly when you paste a GitHub token with *Issues: read and write*).
+- **Settings dialog** (⚙) — default mode, interface language (`auto` / English / 中文), send shortcut (⌘/Ctrl+Enter or Enter), Agent step limit, tool activity visibility — and a **Feedback** box that files a GitHub issue (prefilled in your browser, or created directly when you paste a GitHub token with _Issues: read and write_).
 - **The composer stays put** — the input and Send / Stop buttons are pinned to the bottom of the view no matter how long the conversation gets.
 - **Agent** — in a trusted local workspace, a tool-capable model can list and read files, search the workspace, inspect Git, write files and run commands. Every write and every command needs a per-call approval; the safe choice (`Deny`) is focused first.
 - **Bring your own model** — OpenAI Chat Completions, OpenAI-compatible Chat (DeepSeek, Qwen, Moonshot, Zhipu GLM, OpenRouter, LM Studio, …), OpenAI Responses, Anthropic Messages, Gemini GenerateContent and Ollama. Pick a protocol, base URL, model ID and API key, test the connection, save.
@@ -39,7 +39,7 @@ The ⚙ button opens the settings dialog: default mode, **language** (`auto` fol
 
 ## Feedback
 
-The settings dialog has a **Feedback** box (or run **Evir: Feedback**): title, text, optional anonymized diagnostics (versions, OS, non-private settings — never keys, base URLs or conversations). Without a token it opens a prefilled GitHub issue in your browser; with a GitHub token that has *Issues: read and write* on this repository (stored in SecretStorage) the issue is created directly. Issues land at [z-Zihan/Evir/issues](https://github.com/z-Zihan/Evir/issues) with the `feedback` label.
+The settings dialog has a **Feedback** box (or run **Evir: Feedback**): title, text, optional anonymized diagnostics (versions, OS, non-private settings — never keys, base URLs or conversations). Without a token it opens a prefilled GitHub issue in your browser; with a GitHub token that has _Issues: read and write_ on this repository (stored in SecretStorage) the issue is created directly. Issues land at [z-Zihan/Evir/issues](https://github.com/z-Zihan/Evir/issues) with the `feedback` label.
 
 ## Where the view opens
 
