@@ -31,9 +31,11 @@ describe("run_command process tree (P0-4)", () => {
   beforeEach(async () => {
     workspaceDir = await mkdtemp(path.join(tmpdir(), "evir-tree-"));
     const vscode = await import("vscode");
-    (vscode.workspace as { workspaceFolders: unknown[] }).workspaceFolders = [
-      { uri: vscode.Uri.file(workspaceDir), name: "tree", index: 0 },
-    ];
+    (
+      vscode.workspace as unknown as {
+        workspaceFolders: unknown[];
+      }
+    ).workspaceFolders = [{ uri: vscode.Uri.file(workspaceDir), name: "tree", index: 0 }];
   });
   afterEach(async () => {
     await rm(workspaceDir, { recursive: true, force: true });

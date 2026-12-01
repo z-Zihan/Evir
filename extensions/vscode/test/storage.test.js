@@ -1,0 +1,256 @@
+import { describe, expect, it } from "vitest";
+import { ConversationStore, MAX_SESSIONS } from "../src/conversation-store";
+import { ProviderStore } from "../src/provider-store";
+import { providerConfigSchema, webviewMessageSchema } from "../src/types";
+function contextFixture() {
+    const global = new Map();
+    const workspace = new Map();
+    const secrets = new Map();
+    const state = (values) => ({
+        get: (key) => values.get(key),
+        update: (key, value) => {
+            if (value === undefined)
+                values.delete(key);
+            else
+                values.set(key, value);
+            return Promise.resolve();
+        },
+        keys: () => [...values.keys()],
+        setKeysForSync: () => undefined,
+    });
+    const context = {
+        globalState: state(global),
+        workspaceState: state(workspace),
+        secrets: {
+            get: (key) => Promise.resolve(secrets.get(key)),
+            store: (key, value) => {
+                secrets.set(key, value);
+                return Promise.resolve();
+            },
+            delete: (key) => {
+                secrets.delete(key);
+                return Promise.resolve();
+            },
+            onDidChange: { dispose: () => undefined },
+        },
+    };
+    return { context, global, workspace, secrets };
+}
+const validConfig = {
+    name: "Default",
+    protocolId: "openai-compatible-chat",
+    baseUrl: "https://example.com/v1",
+    modelId: "example-model",
+    toolCalling: true,
+};
+describe("extension input validation", () => {
+    it("accepts supported provider configuration and rejects unsafe UI messages", () => {
+        expect(providerConfigSchema.safeParse({ id: "p1", ...validConfig }).success).toBe(true);
+        expect(providerConfigSchema.safeParse({ id: "p1", ...validConfig, baseUrl: "not a url" }).success).toBe(false);
+        expect(webviewMessageSchema.safeParse({ type: "send", text: "", mode: "agent" }).success).toBe(false);
+        expect(webviewMessageSchema.safeParse({ type: "approve", requestId: "not-a-uuid" }).success).toBe(false);
+    });
+});
+describe("ProviderStore", () => {
+    it("keeps profile metadata and API keys in separate storage and selects the saved profile", async () => {
+        const fixture = contextFixture();
+        const store = new ProviderStore(fixture.context);
+        await store.whenReady();
+        const profile = await store.save(validConfig, "secret-value");
+        expect(store.getConfig()).toEqual(profile);
+        expect(profile.reasoningEffort).toBe("off");
+        expect(store.activeProfileId).toBe(profile.id);
+        expect(await store.getApiKey()).toBe("secret-value");
+        expect(JSON.stringify([...fixture.global.values()])).not.toContain("secret-value");
+        expect(fixture.secrets.get(`evir.provider.apiKey.${profile.id}`)).toBe("secret-value");
+    });
+    it("keeps several profiles, switches between them and keeps each key separate", async () => {
+        const fixture = contextFixture();
+        const store = new ProviderStore(fixture.context);
+        await store.whenReady();
+        const fast = await store.save({ ...validConfig, name: "fast", modelId: "small" }, "key-fast");
+        const deep = await store.save({ ...validConfig, name: "deep", modelId: "big", reasoningEffort: "high" }, "key-deep");
+        expect(store.list().map((p) => p.id)).toEqual([fast.id, deep.id]);
+        expect(store.getConfig()?.id).toBe(fast.id);
+        await store.selectProfile(deep.id);
+        expect(store.getConfig()?.id).toBe(deep.id);
+        expect(store.getConfig()?.reasoningEffort).toBe("high");
+        expect(await store.getApiKey()).toBe("key-deep");
+        await store.deleteProfile(deep.id);
+        expect(store.list().map((p) => p.id)).toEqual([fast.id]);
+        expect(store.activeProfileId).toBe(fast.id);
+        expect(await store.getApiKey(deep.id)).toBeUndefined();
+    });
+    it("does not erase a saved key when the settings field is left blank", async () => {
+        const fixture = contextFixture();
+        const store = new ProviderStore(fixture.context);
+        await store.whenReady();
+        const profile = await store.save(validConfig, "secret-value");
+        await store.save({ ...validConfig, id: profile.id, modelId: "new-model" }, "");
+        expect(await store.getApiKey()).toBe("secret-value");
+        expect(store.list()).toHaveLength(1);
+    });
+    it("migrates the legacy single configuration and its key on first load", async () => {
+        const fixture = contextFixture();
+        fixture.global.set("evir.provider.config", {
+            protocolId: "openai-compatible-chat",
+            baseUrl: "https://legacy.example.com/v1",
+            modelId: "legacy-model",
+            toolCalling: false,
+        });
+        fixture.secrets.set("evir.provider.apiKey", "legacy-key");
+        const store = new ProviderStore(fixture.context);
+        await store.whenReady();
+        expect(store.list()).toHaveLength(1);
+        const migrated = store.getConfig();
+        expect(migrated?.id).toBe("default");
+        expect(migrated?.modelId).toBe("legacy-model");
+        expect(migrated?.reasoningEffort).toBe("off");
+        expect(await store.getApiKey()).toBe("legacy-key");
+        expect(fixture.secrets.has("evir.provider.apiKey")).toBe(false);
+        expect(fixture.global.has("evir.provider.config")).toBe(false);
+    });
+    it("reports a load error instead of silently showing 'not configured' when stored data is invalid", async () => {
+        const fixture = contextFixture();
+        fixture.global.set("evir.provider.profiles", {
+            version: 2,
+            activeId: "p1",
+            profiles: [
+                {
+                    id: "p1",
+                    name: "broken",
+                    protocolId: "openai-compatible-chat",
+                    baseUrl: "not a url",
+                    modelId: "m",
+                    toolCalling: true,
+                },
+            ],
+        });
+        const store = new ProviderStore(fixture.context);
+        await store.whenReady();
+        expect(store.getConfig()).toBeUndefined();
+        expect(store.getLoadError()).toMatch(/baseUrl/);
+        // the raw blob is untouched so it can be repaired
+        expect(fixture.global.get("evir.provider.profiles")).toMatchObject({ version: 2 });
+    });
+});
+describe("ConversationStore", () => {
+    const message = (index) => ({
+        id: String(index),
+        role: "user",
+        content: `Message ${index}`,
+        createdAt: index,
+    });
+    it("bounds the message history of a session and derives a title from the first user message", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        for (let index = 0; index < 105; index += 1)
+            await store.append(message(index));
+        const active = store.active();
+        expect(active?.messages).toHaveLength(100);
+        expect(active?.messages[0]?.id).toBe("5");
+        expect(active?.title).toBe("Message 0");
+    });
+    it("keeps several conversations, switches between them and remembers mode and profile", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        await store.append({ ...message(1), content: "first question" }, { mode: "ask", profileId: "p-fast" });
+        const first = store.active();
+        const second = await store.create("agent", "p-deep");
+        expect(store.active()?.id).toBe(second.id);
+        expect(store.list().map((s) => s.id)).toEqual([second.id, first?.id]);
+        expect(second.mode).toBe("agent");
+        expect(second.profileId).toBe("p-deep");
+        await store.append(message(2));
+        expect(store.active()?.messages).toHaveLength(1);
+        expect(store.get(first.id)?.messages).toHaveLength(1);
+        await store.select(first.id);
+        expect(store.active()?.id).toBe(first.id);
+        expect(store.active()?.title).toBe("first question");
+    });
+    it("renames and deletes conversations, activating the most recent one left", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        const a = await store.create();
+        await store.append(message(1));
+        const b = await store.create();
+        await store.rename(b.id, "  Deep dive  ");
+        expect(store.get(b.id)?.title).toBe("Deep dive");
+        await store.delete(b.id);
+        expect(store.list().map((s) => s.id)).toEqual([a.id]);
+        expect(store.active()?.id).toBe(a.id);
+    });
+    it("caps the number of conversations without touching the new one", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        for (let index = 0; index < MAX_SESSIONS + 5; index += 1)
+            await store.create();
+        expect(store.list()).toHaveLength(MAX_SESSIONS);
+        expect(store.active()).toBeDefined();
+    });
+    it("writes a reply into the conversation the run started in, not the active one", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        await store.append(message(1));
+        const first = store.active();
+        await store.create("agent", "p-deep");
+        await store.append({ ...message(2), role: "assistant" }, { sessionId: first.id });
+        expect(store.get(first.id)?.messages).toHaveLength(2);
+        expect(store.active()?.messages).toHaveLength(0);
+    });
+    it("remembers the mode per conversation and applies it when switching back", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        await store.create("ask");
+        await store.setMode("agent");
+        expect(store.active()?.mode).toBe("agent");
+        const agentId = store.active().id;
+        await store.create("ask");
+        await store.setMode("ask");
+        await store.select(agentId);
+        expect(store.active()?.mode).toBe("agent");
+    });
+    it("evicts the conversation touched longest ago when the cap is hit", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        for (let index = 0; index < MAX_SESSIONS; index += 1)
+            await store.create();
+        const oldest = store.list().at(-1);
+        await store.create();
+        expect(store.list()).toHaveLength(MAX_SESSIONS);
+        expect(store.get(oldest.id)).toBeUndefined();
+    });
+    it("drops a late reply for a conversation that was deleted instead of re-creating it", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        await store.append(message(1));
+        const first = store.active();
+        await store.create("ask");
+        const activeBefore = store.active().id;
+        await store.delete(first.id);
+        const result = await store.append({ ...message(2), role: "assistant" }, { sessionId: first.id });
+        expect(result).toBeUndefined();
+        expect(store.get(first.id)).toBeUndefined();
+        expect(store.active()?.id).toBe(activeBefore);
+        expect(store.list()).toHaveLength(1);
+    });
+    it("lets Ask stick on a fresh install with no conversations yet", async () => {
+        const fixture = contextFixture();
+        const store = new ConversationStore(fixture.context);
+        await store.setMode("ask");
+        expect(store.active()?.mode).toBe("ask");
+    });
+    it("migrates the legacy single conversation on first load", async () => {
+        const fixture = contextFixture();
+        fixture.workspace.set("evir.conversation.messages", [
+            { id: "u1", role: "user", content: "legacy question", createdAt: 1 },
+            { id: "a1", role: "assistant", content: "legacy answer", createdAt: 2 },
+        ]);
+        const store = new ConversationStore(fixture.context);
+        expect(store.list()).toHaveLength(1);
+        expect(store.active()?.title).toBe("legacy question");
+        expect(store.active()?.messages).toHaveLength(2);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(fixture.workspace.has("evir.conversation.messages")).toBe(false);
+    });
+});

@@ -1,0 +1,9 @@
+/**
+ * Desktop computer-use bridge: the only place that touches Tauri for the
+ * `computer_*` commands, so `core/tools/builtin/computer-tools` stays
+ * runtime-agnostic and testable with a plain mock.
+ */
+export async function invokeComputerCommand(command, args) {
+    const { tauriInvoke } = await import("../../runtime/tauri-ipc");
+    return tauriInvoke(command, args);
+}
