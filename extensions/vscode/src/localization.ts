@@ -101,6 +101,17 @@ const en = {
   feedbackCreated: "Feedback submitted:",
   openIssue: "Open issue",
   feedbackFailed: "Feedback failed",
+  newConversation: "New conversation",
+  history: "History",
+  renameConversation: "Rename conversation",
+  deleteConversation: "Delete conversation",
+  confirmDelete: "Delete this conversation? This cannot be undone.",
+  conversationTitlePlaceholder: "Conversation title",
+  sessionsTitle: "Conversations",
+  untitled: "Untitled",
+  askHint: "No file access — plain Q&A about what you paste",
+  agentHint:
+    "Model reads / edits files on its own judgement; writes and commands need your approval",
 };
 
 const zh: typeof en = {
@@ -205,6 +216,16 @@ const zh: typeof en = {
   feedbackCreated: "反馈已提交：",
   openIssue: "打开 Issue",
   feedbackFailed: "反馈提交失败",
+  newConversation: "新建会话",
+  history: "历史会话",
+  renameConversation: "重命名会话",
+  deleteConversation: "删除会话",
+  confirmDelete: "删除这个会话？此操作不可撤销。",
+  conversationTitlePlaceholder: "会话标题",
+  sessionsTitle: "会话",
+  untitled: "未命名",
+  askHint: "不读文件——只对你粘贴的内容做问答",
+  agentHint: "模型自行决定是否读/改文件；写入和命令需要你审批",
 };
 
 export type Strings = typeof en;

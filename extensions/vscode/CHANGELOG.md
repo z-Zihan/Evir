@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- **Conversations**: multiple conversations side by side with a history list — new / switch / rename / delete from the session bar under the toolbar or **Evir: History**; each conversation remembers its mode and model profile; the previous one is kept instead of being cleared. Legacy single conversation migrates automatically.
+- **Agent is the default mode**: the model decides when to read or edit files (writes and commands still need approval); it falls back to Ask with a visible reason when the workspace is not trusted/local or the model is not tool-capable. Ask stays available as the explicit no-file-access mode; both buttons explain themselves on hover.
+- Commands: **Evir: History**, **Evir: Rename Conversation**, **Evir: Delete Conversation**.
+
 ## 0.2.0
 
 - **Multiple model profiles**: keep several models (e.g. fast / deep / local), switch from the toolbar or **Evir: Select Model**, edit or delete them in **Evir: Manage Models**; the legacy single configuration migrates automatically.

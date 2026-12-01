@@ -223,10 +223,82 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
   }
 
+  /** Starts a new conversation; the previous one stays in history. */
   async newConversation(): Promise<void> {
     this.stop();
-    await this.conversationStore.clear();
+    await this.conversationStore.create(this.currentMode(), this.providerStore.activeProfileId);
     await this.sendState();
+  }
+
+  private currentMode(): ConversationMode {
+    const session = this.conversationStore.active();
+    if (session?.mode) return session.mode;
+    return vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent");
+  }
+
+  async selectSession(id: string): Promise<void> {
+    this.stop();
+    const session = await this.conversationStore.select(id);
+    if (session?.profileId && this.providerStore.get(session.profileId)) {
+      await this.providerStore.selectProfile(session.profileId);
+    }
+    await this.sendState();
+  }
+
+  async renameSession(id?: string, title?: string): Promise<void> {
+    const session = id ? this.conversationStore.get(id) : this.conversationStore.active();
+    if (!session) return;
+    const next =
+      title ??
+      (await vscode.window.showInputBox({
+        title: strings().renameConversation,
+        value: session.title,
+        prompt: strings().conversationTitlePlaceholder,
+      }));
+    if (next === undefined) return;
+    await this.conversationStore.rename(session.id, next);
+    await this.sendState();
+  }
+
+  async deleteSession(id?: string): Promise<void> {
+    const session = id ? this.conversationStore.get(id) : this.conversationStore.active();
+    if (!session) return;
+    const text = strings();
+    const confirmed = await vscode.window.showWarningMessage(
+      text.confirmDelete,
+      { modal: true },
+      text.deleteConversation,
+    );
+    if (confirmed !== text.deleteConversation) return;
+    if (session.id === this.conversationStore.active()?.id) this.stop();
+    await this.conversationStore.delete(session.id);
+    if (!this.conversationStore.active()) await this.conversationStore.create();
+    await this.sendState();
+  }
+
+  /** QuickPick over saved conversations. */
+  async history(): Promise<void> {
+    const text = strings();
+    const sessions = this.conversationStore.list();
+    if (!sessions.length) {
+      await this.newConversation();
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(
+      [
+        ...sessions.map((s) => ({
+          label: `${s.id === this.conversationStore.active()?.id ? "$(check) " : ""}${s.title || text.untitled}`,
+          description: new Date(s.updatedAt).toLocaleString(),
+          detail: `${s.messages.length} 条 · ${s.mode ?? "ask"}${s.profileId ? ` · ${this.providerStore.get(s.profileId)?.name ?? s.profileId}` : ""}`,
+          id: s.id,
+        })),
+        { label: "$(add) " + text.newConversation, id: "" },
+      ],
+      { title: text.sessionsTitle, matchOnDescription: true, matchOnDetail: true },
+    );
+    if (!picked) return;
+    if (!picked.id) await this.newConversation();
+    else await this.selectSession(picked.id);
   }
 
   stop(): void {
@@ -312,6 +384,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (message.type === "send") await this.send(message.text, message.mode);
       if (message.type === "stop") this.stop();
       if (message.type === "new-conversation") await this.newConversation();
+      if (message.type === "new-session") await this.newConversation();
+      if (message.type === "select-session") await this.selectSession(message.id);
+      if (message.type === "rename-session") await this.renameSession(message.id, message.title);
+      if (message.type === "delete-session") await this.deleteSession(message.id);
       if (message.type === "approve" || message.type === "deny") {
         const resolve = this.approvals.get(message.requestId);
         if (resolve) {
@@ -362,7 +438,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       content: input,
       createdAt: Date.now(),
     };
-    await this.conversationStore.append(userMessage);
+    await this.conversationStore.append(userMessage, {
+      mode,
+      profileId: this.providerStore.activeProfileId,
+    });
     await this.sendState(mode);
 
     const assistantId = crypto.randomUUID();
@@ -370,7 +449,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.controller = controller;
     await vscode.commands.executeCommand("setContext", "evir.isRunning", true);
     await this.post({ type: "stream-start", messageId: assistantId });
-    const history = this.conversationStore.list().map(({ role, content }) => ({ role, content }));
+    const history = (this.conversationStore.active()?.messages ?? []).map(({ role, content }) => ({
+      role,
+      content,
+    }));
     let activitySeq = 0;
     const onDelta = (content: string) =>
       void this.post({ type: "stream-delta", messageId: assistantId, content });
@@ -534,9 +616,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const apiKey = await this.providerStore.getApiKey();
     const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
     const configured = Boolean(config && (apiKey || config.protocolId === "ollama-native"));
-    const defaultMode = vscode.workspace
-      .getConfiguration("evir")
-      .get<ConversationMode>("defaultMode", "ask");
+    const defaultMode =
+      this.conversationStore.active()?.mode ??
+      vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent");
     await this.post({
       type: "state",
       configured,
@@ -546,11 +628,20 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         .map((p) => ({ id: p.id, name: p.name, modelId: p.modelId, protocolId: p.protocolId })),
       activeProfileId: this.providerStore.activeProfileId,
       hasApiKey: Boolean(apiKey),
+      sessions: this.conversationStore.list().map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        ...(s.mode ? { mode: s.mode } : {}),
+        ...(s.profileId ? { profileId: s.profileId } : {}),
+      })),
+      activeSessionId: this.conversationStore.active()?.id,
+      activeTitle: this.conversationStore.active()?.title ?? "",
       settings: this.readSettings(),
       ...(this.providerStore.getLoadError()
         ? { loadError: this.providerStore.getLoadError() }
         : {}),
-      messages: [...this.conversationStore.list()],
+      messages: [...(this.conversationStore.active()?.messages ?? [])],
       running: Boolean(this.controller),
       ...(workspaceFolder ? { workspaceName: workspaceFolder.name } : {}),
       workspaceTrusted: vscode.workspace.isTrusted,

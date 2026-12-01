@@ -59,6 +59,22 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     .model-select { flex: 1 1 0; min-width: 0; width: 0; min-height: 28px; padding: 2px 6px; border: 1px solid var(--vscode-input-border, transparent); color: var(--vscode-input-foreground); background: var(--vscode-input-background); text-overflow: ellipsis; }
     .icon-button { width: 32px; height: 32px; flex: none; padding: 0; background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-widget-border); border-radius: 4px; font-size: 16px; line-height: 1; }
     .icon-button:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .icon-button.small { width: 24px; height: 24px; font-size: 13px; }
+    .session-bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border); }
+    .session-title { flex: 1; min-width: 0; text-align: left; color: var(--vscode-foreground); background: transparent; border-color: transparent; padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-title:hover { background: var(--vscode-toolbar-hoverBackground); }
+    .session-title:empty::before { content: attr(data-placeholder); color: var(--vscode-descriptionForeground); }
+    #session-rename { flex: 1; min-width: 0; min-height: 24px; }
+    .sessions-list { display: grid; gap: 4px; padding: 14px; }
+    .session-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 6px 8px; border: 1px solid var(--vscode-widget-border); cursor: pointer; }
+    .session-row:hover { background: var(--vscode-list-hoverBackground); }
+    .session-row.active { border-color: var(--vscode-focusBorder); }
+    .session-row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-row .meta { color: var(--vscode-descriptionForeground); font-size: 11px; }
+    .session-row input { min-height: 24px; padding: 2px 6px; }
+    .session-row .actions { display: flex; gap: 2px; }
+    .session-row .actions button { width: 24px; height: 24px; padding: 0; background: transparent; color: var(--vscode-foreground); border: 0; font-size: 12px; }
+    .session-row .actions button:hover { background: var(--vscode-toolbar-hoverBackground); }
     .banner { padding: 8px 10px; border-bottom: 1px solid var(--vscode-inputValidation-errorBorder); background: var(--vscode-inputValidation-errorBackground); font-size: 12px; }
     .banner strong { display: block; margin-bottom: 4px; }
     .banner button { margin-top: 6px; padding: 2px 8px; font-size: 12px; }
@@ -124,12 +140,19 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
   <div class="shell">
     <header class="toolbar">
       <div class="modes" role="group" aria-label="Mode">
-        <button id="ask-mode" type="button" aria-pressed="true">${html(text.ask)}</button>
-        <button id="agent-mode" type="button" aria-pressed="false">${html(text.agent)}</button>
+        <button id="ask-mode" type="button" aria-pressed="true" title="${html(text.askHint)}">${html(text.ask)}</button>
+        <button id="agent-mode" type="button" aria-pressed="false" title="${html(text.agentHint)}">${html(text.agent)}</button>
       </div>
       <select id="model" class="model-select" aria-label="${html(text.modelLabel)}" title="${html(text.modelLabel)}"></select>
       <button id="settings" class="icon-button" type="button" aria-label="${html(text.settingsTitle)}" title="${html(text.settingsTitle)}">⚙</button>
     </header>
+    <div class="session-bar">
+      <button id="new-session" class="icon-button small" type="button" aria-label="${html(text.newConversation)}" title="${html(text.newConversation)}">＋</button>
+      <button id="session-title" class="session-title" type="button" data-placeholder="${html(text.newConversation)}" title="${html(text.history)}"></button>
+      <input id="session-rename" type="text" maxlength="120" aria-label="${html(text.renameConversation)}" hidden>
+      <button id="rename-session" class="icon-button small" type="button" aria-label="${html(text.renameConversation)}" title="${html(text.renameConversation)}">✎</button>
+      <button id="delete-session" class="icon-button small" type="button" aria-label="${html(text.deleteConversation)}" title="${html(text.deleteConversation)}">🗑</button>
+    </div>
     <div id="load-error" class="banner" hidden>
       <strong>${html(text.loadErrorTitle)}</strong>
       <span id="load-error-detail"></span>
@@ -202,6 +225,12 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     </form>
   </dialog>
 
+  <dialog id="sessions-dialog" aria-labelledby="sessions-title">
+    <div class="dialog-head"><span id="sessions-title">${html(text.sessionsTitle)}</span><button id="close-sessions" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
+    <div class="dialog-actions" style="padding: 10px 14px 0"><button id="sessions-new" class="secondary" type="button">＋ ${html(text.newConversation)}</button></div>
+    <div id="sessions-list" class="sessions-list"></div>
+  </dialog>
+
   <dialog id="settings-dialog" aria-labelledby="settings-title">
     <div class="dialog-head"><span id="settings-title">${html(text.settingsTitle)}</span><button id="close-settings" class="icon-button" type="button" aria-label="${html(text.close)}" title="${html(text.close)}">✕</button></div>
     <form id="settings-form">
@@ -237,7 +266,7 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
   <script nonce="${token}">
     const vscode = acquireVsCodeApi();
     const labels = ${labels};
-    const state = { configured: false, config: undefined, profiles: [], activeProfileId: undefined, hasApiKey: false, messages: [], running: false, mode: "ask", workspaceTrusted: false, workspaceLocal: false, workspaceName: undefined, settings: { language: "auto", sendKey: "mod+enter", maxSteps: 10, showActivity: true }, loadError: undefined };
+    const state = { configured: false, config: undefined, profiles: [], activeProfileId: undefined, hasApiKey: false, messages: [], sessions: [], activeSessionId: undefined, activeTitle: "", running: false, mode: "ask", workspaceTrusted: false, workspaceLocal: false, workspaceName: undefined, settings: { language: "auto", sendKey: "mod+enter", maxSteps: 10, showActivity: true }, loadError: undefined };
     const byId = (id) => document.getElementById(id);
     const prompt = byId("prompt");
     const dialog = byId("provider-dialog");
@@ -313,8 +342,40 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
         chip.append(name, edit, del); root.append(chip);
       }
     }
+    function renderSessions() {
+      const title = byId("session-title");
+      title.textContent = state.activeSessionId ? state.activeTitle || "" : "";
+      const list = byId("sessions-list");
+      list.replaceChildren();
+      const profileName = (id) => (state.profiles.find((p) => p.id === id) || {}).name || "";
+      for (const session of state.sessions) {
+        const row = document.createElement("div"); row.className = "session-row" + (session.id === state.activeSessionId ? " active" : ""); row.dataset.id = session.id;
+        const main = document.createElement("div");
+        const name = document.createElement("div"); name.className = "name"; name.textContent = session.title || labels.untitled;
+        const meta = document.createElement("div"); meta.className = "meta";
+        meta.textContent = new Date(session.updatedAt).toLocaleString() + (session.mode ? " · " + (session.mode === "agent" ? labels.agent : labels.ask) : "") + (session.profileId && profileName(session.profileId) ? " · " + profileName(session.profileId) : "");
+        main.append(name, meta);
+        const actions = document.createElement("div"); actions.className = "actions";
+        const rename = document.createElement("button"); rename.type = "button"; rename.textContent = "✎"; rename.title = labels.renameConversation;
+        rename.addEventListener("click", (event) => { event.stopPropagation(); startRename(row, session); });
+        const del = document.createElement("button"); del.type = "button"; del.textContent = "×"; del.title = labels.deleteConversation;
+        let armed = false;
+        del.addEventListener("click", (event) => { event.stopPropagation(); if (!armed) { armed = true; del.textContent = "?"; setTimeout(() => { armed = false; del.textContent = "×"; }, 2500); return; } post({ type: "delete-session", id: session.id }); });
+        actions.append(rename, del);
+        row.append(main, actions);
+        row.addEventListener("click", () => { post({ type: "select-session", id: session.id }); byId("sessions-dialog").close(); });
+        list.append(row);
+      }
+    }
+    function startRename(row, session) {
+      const main = row.querySelector("div"); const input = document.createElement("input"); input.value = session.title || ""; input.maxLength = 120;
+      main.replaceChildren(input); input.focus(); input.select();
+      const commit = () => { const next = input.value.trim(); if (next && next !== session.title) post({ type: "rename-session", id: session.id, title: next }); renderSessions(); };
+      input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } if (event.key === "Escape") renderSessions(); });
+      input.addEventListener("blur", commit);
+    }
     function renderState() {
-      renderMessages(); renderModelSelect(); updateModeAvailability();
+      renderMessages(); renderModelSelect(); updateModeAvailability(); renderSessions();
       byId("send").hidden = state.running; byId("stop").hidden = !state.running; prompt.disabled = state.running;
       byId("load-error").hidden = !state.loadError;
       byId("load-error-detail").textContent = state.loadError ? String(state.loadError) : "";
@@ -357,6 +418,25 @@ export function webviewHtml(webview: vscode.Webview, text: Strings): string {
     function sendPrompt() { const text = prompt.value.trim(); if (!text || state.running) return; post({ type: "send", text, mode: state.mode }); prompt.value = ""; }
 
     byId("settings").addEventListener("click", () => { if (!settingsDialog.open) settingsDialog.showModal(); });
+    byId("new-session").addEventListener("click", () => post({ type: "new-session" }));
+    byId("session-title").addEventListener("click", () => { if (!byId("sessions-dialog").open) byId("sessions-dialog").showModal(); renderSessions(); });
+    byId("rename-session").addEventListener("click", () => {
+      if (!state.activeSessionId) return;
+      const input = byId("session-rename");
+      byId("session-title").hidden = true; input.hidden = false; input.value = state.activeTitle || ""; input.focus(); input.select();
+    });
+    {
+      const input = byId("session-rename");
+      const finish = () => { input.hidden = true; byId("session-title").hidden = false; };
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); const next = input.value.trim(); if (next && next !== state.activeTitle) post({ type: "rename-session", id: state.activeSessionId, title: next }); finish(); }
+        if (event.key === "Escape") finish();
+      });
+      input.addEventListener("blur", finish);
+    }
+    byId("delete-session").addEventListener("click", () => { if (state.activeSessionId) post({ type: "delete-session", id: state.activeSessionId }); });
+    byId("sessions-new").addEventListener("click", () => { post({ type: "new-session" }); byId("sessions-dialog").close(); });
+    byId("close-sessions").addEventListener("click", () => byId("sessions-dialog").close());
     byId("close-settings").addEventListener("click", () => settingsDialog.close());
     byId("settings-done").addEventListener("click", () => settingsDialog.close());
     byId("model").addEventListener("change", () => { const v = byId("model").value; if (v === "__manage__") openConfig(); else if (v) post({ type: "select-profile", id: v }); });

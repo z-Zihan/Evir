@@ -96,6 +96,14 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
     includeDiagnostics: z.boolean(),
   }),
   z.object({ type: z.literal("feedback-token"), token: z.string().max(4096) }),
+  z.object({ type: z.literal("select-session"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("new-session") }),
+  z.object({
+    type: z.literal("rename-session"),
+    id: z.string().min(1).max(64),
+    title: z.string().trim().max(120),
+  }),
+  z.object({ type: z.literal("delete-session"), id: z.string().min(1).max(64) }),
 ]);
 
 export type WebviewMessage = z.infer<typeof webviewMessageSchema>;
@@ -109,6 +117,15 @@ export type HostMessage =
       activeProfileId?: string | undefined;
       hasApiKey: boolean;
       messages: ConversationMessage[];
+      sessions: Array<{
+        id: string;
+        title: string;
+        updatedAt: number;
+        mode?: string;
+        profileId?: string;
+      }>;
+      activeSessionId?: string | undefined;
+      activeTitle: string;
       running: boolean;
       workspaceName?: string;
       workspaceTrusted: boolean;

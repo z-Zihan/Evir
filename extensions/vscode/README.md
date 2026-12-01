@@ -9,6 +9,8 @@ A clean, **local-first AI agent and assistant** for VS Code that runs on **your 
 - **Ask** — streaming conversation about your code with cancellation and local history.
 - **Several model profiles** — keep e.g. a fast model, a deep model and a local Ollama side by side; switch from the toolbar or **Evir: Select Model**, manage them in **Evir: Manage Models**. Each profile has its own key, **reasoning effort** (off / low / medium / high) and optional temperature, mapped to OpenAI `reasoning_effort`, Responses `reasoning.effort`, Anthropic `thinking`, Gemini `thinkingConfig` and Ollama `think`.
 - **Settings dialog** (⚙) — default mode, interface language (`auto` / English / 中文), send shortcut (⌘/Ctrl+Enter or Enter), Agent step limit, tool activity visibility — and a **Feedback** box that files a GitHub issue (prefilled in your browser, or created directly when you paste a GitHub token with _Issues: read and write_).
+- **Conversations with history** — start a new conversation from the session bar (`＋`) or **Evir: History**, switch between saved ones, rename or delete them; each conversation keeps its own mode and model profile.
+- **Agent by default** — the model decides when to read or edit files (every write and command still needs your approval). If Agent is not available (no workspace, untrusted or remote workspace, model not marked tool-capable) Evir falls back to Ask and shows the reason above the input; pick **Ask** yourself when you want answers without any file access.
 - **The composer stays put** — the input and Send / Stop buttons are pinned to the bottom of the view no matter how long the conversation gets.
 - **Agent** — in a trusted local workspace, a tool-capable model can list and read files, search the workspace, inspect Git, write files and run commands. Every write and every command needs a per-call approval; the safe choice (`Deny`) is focused first.
 - **Bring your own model** — OpenAI Chat Completions, OpenAI-compatible Chat (DeepSeek, Qwen, Moonshot, Zhipu GLM, OpenRouter, LM Studio, …), OpenAI Responses, Anthropic Messages, Gemini GenerateContent and Ollama. Pick a protocol, base URL, model ID and API key, test the connection, save.
@@ -30,6 +32,8 @@ From the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?
 ![Provider configuration](docs/screenshot-configure-dark.png)
 
 ![Provider dialog](docs/screenshot-configure-dark.png)
+
+![Conversation history](docs/screenshot-sessions-dark.png)
 
 ## Settings
 

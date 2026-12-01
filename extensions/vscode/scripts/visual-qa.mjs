@@ -137,6 +137,40 @@ try {
   await contentFrame.locator("#cancel-config").click();
   await contentFrame.locator("#provider-dialog").waitFor({ state: "hidden" });
 
+  // Default mode is Agent when the workspace is trusted and the model is tool-capable.
+  const defaultPressed = await contentFrame.locator("#agent-mode").getAttribute("aria-pressed");
+  if (defaultPressed !== "true") throw new Error("Agent should be the default mode when available");
+
+  // Conversations: new → list → rename → switch.
+  await contentFrame.locator("#new-session").click();
+  await contentFrame.locator("#empty").waitFor({ state: "visible" });
+  const titleAfterNew = await contentFrame.locator("#session-title").textContent();
+  if (titleAfterNew.trim() !== "")
+    throw new Error("A new conversation should have an empty title: " + titleAfterNew);
+  await contentFrame.locator("#session-title").click();
+  await contentFrame.locator("#sessions-dialog").waitFor({ state: "visible" });
+  await iframe.screenshot({ path: screenshotPath("evir-sessions") });
+  await contentFrame.locator("#close-sessions").click();
+  await contentFrame.locator("#rename-session").click();
+  await contentFrame.locator("#session-rename").fill("QA session");
+  await contentFrame.locator("#session-rename").press("Enter");
+  await contentFrame
+    .locator("#session-title")
+    .filter({ hasText: "QA session" })
+    .waitFor({ state: "visible", timeout: 5000 });
+  await contentFrame.locator("#new-session").click();
+  await contentFrame.locator("#session-title").click();
+  await contentFrame.locator("#sessions-dialog").waitFor({ state: "visible" });
+  const rows = contentFrame.locator("#sessions-list .session-row");
+  if ((await rows.count()) !== 2)
+    throw new Error("Expected 2 conversations in history, got " + (await rows.count()));
+  await rows.filter({ hasText: "QA session" }).click();
+  await contentFrame.locator("#sessions-dialog").waitFor({ state: "hidden" });
+  await contentFrame
+    .locator("#session-title")
+    .filter({ hasText: "QA session" })
+    .waitFor({ state: "visible", timeout: 5000 });
+
   // Toolbar model picker reflects the saved profile.
   const modelText = await contentFrame
     .locator("#model")

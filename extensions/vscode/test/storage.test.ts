@@ -1,6 +1,6 @@
 import type * as vscode from "vscode";
 import { describe, expect, it } from "vitest";
-import { ConversationStore } from "../src/conversation-store";
+import { ConversationStore, MAX_SESSIONS } from "../src/conversation-store";
 import { ProviderStore } from "../src/provider-store";
 import { providerConfigSchema, webviewMessageSchema } from "../src/types";
 
@@ -157,18 +157,77 @@ describe("ProviderStore", () => {
 });
 
 describe("ConversationStore", () => {
-  it("bounds persisted conversation history", async () => {
+  const message = (index: number) => ({
+    id: String(index),
+    role: "user" as const,
+    content: `Message ${index}`,
+    createdAt: index,
+  });
+
+  it("bounds the message history of a session and derives a title from the first user message", async () => {
     const fixture = contextFixture();
     const store = new ConversationStore(fixture.context);
-    for (let index = 0; index < 105; index += 1) {
-      await store.append({
-        id: String(index),
-        role: "user",
-        content: `Message ${index}`,
-        createdAt: index,
-      });
-    }
-    expect(store.list()).toHaveLength(100);
-    expect(store.list()[0]?.id).toBe("5");
+    for (let index = 0; index < 105; index += 1) await store.append(message(index));
+    const active = store.active();
+    expect(active?.messages).toHaveLength(100);
+    expect(active?.messages[0]?.id).toBe("5");
+    expect(active?.title).toBe("Message 0");
+  });
+
+  it("keeps several conversations, switches between them and remembers mode and profile", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    await store.append(
+      { ...message(1), content: "first question" },
+      { mode: "ask", profileId: "p-fast" },
+    );
+    const first = store.active();
+    const second = await store.create("agent", "p-deep");
+    expect(store.active()?.id).toBe(second.id);
+    expect(store.list().map((s) => s.id)).toEqual([second.id, first?.id]);
+    expect(second.mode).toBe("agent");
+    expect(second.profileId).toBe("p-deep");
+
+    await store.append(message(2));
+    expect(store.active()?.messages).toHaveLength(1);
+    expect(store.get(first!.id)?.messages).toHaveLength(1);
+
+    await store.select(first!.id);
+    expect(store.active()?.id).toBe(first!.id);
+    expect(store.active()?.title).toBe("first question");
+  });
+
+  it("renames and deletes conversations, activating the most recent one left", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    const a = await store.create();
+    await store.append(message(1));
+    const b = await store.create();
+    await store.rename(b.id, "  Deep dive  ");
+    expect(store.get(b.id)?.title).toBe("Deep dive");
+    await store.delete(b.id);
+    expect(store.list().map((s) => s.id)).toEqual([a.id]);
+    expect(store.active()?.id).toBe(a.id);
+  });
+
+  it("caps the number of conversations without touching the new one", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    for (let index = 0; index < MAX_SESSIONS + 5; index += 1) await store.create();
+    expect(store.list()).toHaveLength(MAX_SESSIONS);
+    expect(store.active()).toBeDefined();
+  });
+
+  it("migrates the legacy single conversation on first load", () => {
+    const fixture = contextFixture();
+    fixture.workspace.set("evir.conversation.messages", [
+      { id: "u1", role: "user", content: "legacy question", createdAt: 1 },
+      { id: "a1", role: "assistant", content: "legacy answer", createdAt: 2 },
+    ]);
+    const store = new ConversationStore(fixture.context);
+    expect(store.list()).toHaveLength(1);
+    expect(store.active()?.title).toBe("legacy question");
+    expect(store.active()?.messages).toHaveLength(2);
+    expect(fixture.workspace.has("evir.conversation.messages")).toBe(false);
   });
 });
