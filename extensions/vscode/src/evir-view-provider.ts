@@ -500,7 +500,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return { config, apiKey: apiKey ?? "local" };
   }
 
-  private readSettings() {
+  private readSettings(): {
+    language: "auto" | "en" | "zh";
+    sendKey: "mod+enter" | "enter";
+    maxSteps: number;
+    showActivity: boolean;
+  } {
     const c = vscode.workspace.getConfiguration("evir");
     const language = c.get<string>("language", "auto");
     const sendKey = c.get<string>("sendKey", "mod+enter");
