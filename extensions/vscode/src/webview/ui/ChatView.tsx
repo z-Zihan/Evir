@@ -2,14 +2,22 @@
  * The main Evir view: header (conversation + actions), messages / empty state, composer.
  * Streaming, approvals and activity are driven by host messages (see useHostEvents).
  */
-import { History, Paperclip, Pencil, Plus, Send, Settings, Sparkles, Trash2 } from "lucide-react";
+import { History, Paperclip, Pencil, Plus, Send, Settings, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import type { Strings } from "../../localization";
-import type { ConversationMessage, HostMessage, PermissionLevel } from "../../types";
+import type { HostMessage, PermissionLevel } from "../../types";
 import { openDialog } from "./Dialogs";
 import { post, type State } from "../main";
 import { Button, IconButton, SelectInline, SendButton, Textarea } from "./primitives";
+import {
+  ActivityCards,
+  ApprovalAlert,
+  type ActivityRow,
+  type Approval,
+  EmptyState,
+  MessageRow,
+} from "./Transcript";
 
 export interface Actions {
   send: (text: string, mode: "ask" | "agent") => void;
@@ -21,16 +29,6 @@ export interface Actions {
   openConfig: () => void;
   openSettings: () => void;
 }
-
-type ActivityRow = {
-  seq: number;
-  kind: string;
-  tool: string;
-  risk?: string | undefined;
-  approved?: boolean | undefined;
-  reason?: string | undefined;
-};
-type Approval = { requestId: string; title: string; detail: string; risk: "write" | "execute" };
 
 /** Everything the composer / transcript needs beyond `state`: in-flight stream, approvals, activity, notices. */
 export interface LiveState {
@@ -165,6 +163,12 @@ export function ChatView({
     setDraft("");
   };
 
+  const resolveApproval = (id: string) =>
+    setLive((previous) => ({
+      ...previous,
+      approvals: previous.approvals.filter((a) => a.requestId !== id),
+    }));
+
   const onKey = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter") return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return; // IME candidate confirmation
@@ -217,48 +221,28 @@ export function ChatView({
         tabIndex={0}
         aria-label="Conversation"
       >
-        <section
-          id="empty"
-          hidden={messages.length > 0 || showingStream}
-          className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center"
+        <div hidden={messages.length > 0 || showingStream} className="contents">
+          <EmptyState
+            labels={labels}
+            configured={state.configured}
+            onPick={(text) => {
+              setDraft(text);
+              promptRef.current?.focus();
+            }}
+            onConfigure={actions.openConfig}
+          />
+        </div>
+        <div
+          id="messages"
+          className="messages flex flex-col gap-4 px-4 py-4"
+          aria-live="polite"
+          hidden={messages.length === 0 && !showingStream}
         >
-          <Sparkles className="mb-1 size-5 text-muted" />
-          <h1 className="text-[13px] font-medium text-foreground">{labels.emptyTitle}</h1>
-          <p className="max-w-72 text-[12px] text-muted">{labels.emptyBody}</p>
-          <div className="mt-4 flex max-w-90 flex-wrap justify-center gap-1.5">
-            {[labels.exampleExplain, labels.exampleTests].map((text) => (
-              <Button
-                key={text}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-full font-normal"
-                onClick={() => {
-                  setDraft(text);
-                  promptRef.current?.focus();
-                }}
-              >
-                {text}
-              </Button>
-            ))}
-          </div>
-          <Button
-            id="open-config"
-            type="button"
-            variant="link"
-            size="sm"
-            className="mt-4"
-            onClick={actions.openConfig}
-          >
-            {state.configured ? labels.manageModels : labels.configure}
-          </Button>
-        </section>
-        <div id="messages" className="messages flex flex-col gap-4 px-4 py-4" aria-live="polite">
           {messages.map((message) => (
-            <Message key={message.id} message={message} labels={labels} />
+            <MessageRow key={message.id} message={message} labels={labels} />
           ))}
           {showingStream && (
-            <Message
+            <MessageRow
               message={{
                 id: live.streamId ?? "stream",
                 role: "assistant",
@@ -274,19 +258,21 @@ export function ChatView({
 
       <footer className="composer-wrap shrink-0 px-3 pb-2.5">
         {live.activity.length > 0 && state.settings.showActivity && (
-          <Activity rows={live.activity} />
+          <ActivityCards rows={live.activity} />
         )}
         {live.approvals.map((approval) => (
-          <ApprovalCard
+          <ApprovalAlert
             key={approval.requestId}
             approval={approval}
             labels={labels}
-            onResolved={(id) =>
-              setLive((previous) => ({
-                ...previous,
-                approvals: previous.approvals.filter((a) => a.requestId !== id),
-              }))
-            }
+            onDeny={() => {
+              post({ type: "deny", requestId: approval.requestId });
+              resolveApproval(approval.requestId);
+            }}
+            onApprove={() => {
+              post({ type: "approve", requestId: approval.requestId });
+              resolveApproval(approval.requestId);
+            }}
           />
         ))}
         {live.status && (
@@ -414,137 +400,7 @@ function renameActive(state: State, labels: Strings): void {
   input.addEventListener("blur", finish);
 }
 
-function Message({
-  message,
-  labels,
-  streaming,
-}: {
-  message: ConversationMessage;
-  labels: Strings;
-  streaming?: boolean;
-}) {
-  const role =
-    message.role === "user"
-      ? labels.roleYou
-      : message.role === "tool"
-        ? message.name || labels.roleTool
-        : labels.roleEvir;
-  return (
-    <article
-      id={message.id}
-      className={
-        "message " +
-        message.role +
-        (message.role === "user" ? " border-l-2 border-border-strong pl-3" : "")
-      }
-    >
-      <div className="mb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
-        {role}
-      </div>
-      <pre className="m-0 whitespace-pre-wrap font-sans text-[13px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
-        {message.content}
-        {streaming && (
-          <span className="ml-0.5 inline-block h-3.5 w-[2px] animate-pulse bg-foreground align-text-bottom" />
-        )}
-      </pre>
-    </article>
-  );
-}
-
-function Activity({ rows }: { rows: ActivityRow[] }) {
-  return (
-    <section
-      id="activity"
-      aria-label="Agent activity"
-      className="mb-2 rounded-md border border-border bg-surface-subtle px-2 py-1.5 text-[12px]"
-    >
-      {rows.map((row) => (
-        <div key={row.seq} className="activity-row flex items-baseline gap-1.5 text-muted">
-          <span className="font-semibold text-foreground">{row.tool}</span>
-          {row.risk && <span className="border border-warning px-1 text-[10px]">{row.risk}</span>}
-          <ActivityStatus kind={row.kind} approved={row.approved} reason={row.reason} />
-        </div>
-      ))}
-    </section>
-  );
-}
-
 /** Status label per activity event; tool-started is "running", never "done". */
-function ActivityStatus({
-  kind,
-  approved,
-  reason,
-}: {
-  kind: string;
-  approved?: boolean | undefined;
-  reason?: string | undefined;
-}) {
-  switch (kind) {
-    case "tool-started":
-      return <span className="text-muted">running…</span>;
-    case "approval-waiting":
-      return <span className="text-warning">waiting for approval…</span>;
-    case "approval-resolved":
-      return (
-        <span className={approved ? "text-success" : "text-muted"}>
-          {approved ? "approved" : "denied"}
-        </span>
-      );
-    case "tool-failed":
-      return <span className="text-danger">failed: {reason ?? ""}</span>;
-    case "verification":
-      return <span className="text-muted">checking…</span>;
-    default:
-      return <span className="text-success">done</span>;
-  }
-}
-
-function ApprovalCard({
-  approval,
-  labels,
-  onResolved,
-}: {
-  approval: Approval;
-  labels: Strings;
-  onResolved: (id: string) => void;
-}) {
-  return (
-    <section className="approval mb-2 rounded-md border border-warning bg-surface-subtle px-3 py-2.5">
-      <strong className="mb-1 block text-[12.5px] text-foreground">
-        {labels.approval}: {approval.title}
-      </strong>
-      <p className="m-0 mb-2 whitespace-pre-wrap text-[12px] [overflow-wrap:anywhere]">
-        {approval.detail}
-      </p>
-      <div className="approval-actions flex gap-1.5">
-        {/* Safe default: focus lands on Deny so Enter never approves by accident. */}
-        <Button
-          type="button"
-          variant="ghost-destructive"
-          size="sm"
-          autoFocus
-          onClick={() => {
-            post({ type: "deny", requestId: approval.requestId });
-            onResolved(approval.requestId);
-          }}
-        >
-          {labels.deny}
-        </Button>
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          onClick={() => {
-            post({ type: "approve", requestId: approval.requestId });
-            onResolved(approval.requestId);
-          }}
-        >
-          {labels.approve}
-        </Button>
-      </div>
-    </section>
-  );
-}
 
 function ComposerTools({
   state,
