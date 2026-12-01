@@ -22,3 +22,4 @@ eval/results/
 src/**/*.js
 extensions/vscode/src/**/*.js
 extensions/vscode/test/**/*.js
+extensions/vscode/*.js
