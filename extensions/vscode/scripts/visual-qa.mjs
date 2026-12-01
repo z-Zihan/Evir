@@ -1,10 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
-import * as esbuild from "esbuild";
 
 const extensionPath = fileURLToPath(new URL("../", import.meta.url));
 // Use the pinned test build when present; otherwise any VS Code the developer points at
@@ -47,36 +46,15 @@ await writeFile(
   }),
 );
 
-// Guard: the webview script lives inside a template literal, so a stray escape only shows up
-// at runtime inside VS Code. Compile the HTML module, parse its inline script, and fail in a
-// second instead of after the first 10 s locator timeout.
+// Guard: the webview is compiled to dist/webview.js (+ .css) by scripts/build.mjs. Make sure the
+// build is present and parses before launching VS Code, so a broken build fails in a second.
 {
-  const out = path.join(os.tmpdir(), `evir-qa-html-${process.pid}`);
-  await new Promise((resolve, reject) =>
-    esbuild
-      .build({
-        entryPoints: [
-          path.join(extensionPath, "src/webview-html.ts"),
-          path.join(extensionPath, "src/localization.ts"),
-        ],
-        bundle: true,
-        platform: "node",
-        format: "cjs",
-        external: ["vscode"],
-        outdir: out,
-        logLevel: "silent",
-      })
-      .then(resolve, reject),
-  );
-  const { webviewHtml } = await import(path.join(out, "webview-html.js"));
-  const { strings } = await import(path.join(out, "localization.js"));
-  const built = webviewHtml({ cspSource: "https://qa.invalid" }, strings());
-  const script = /<script nonce="[0-9a-f]+">([\s\S]*?)<\/script>/.exec(built)?.[1];
-  if (!script) throw new Error("webview HTML has no inline script");
+  const script = await readFile(path.join(extensionPath, "dist", "webview.js"), "utf8");
+  const style = await readFile(path.join(extensionPath, "dist", "webview.css"), "utf8");
+  if (script.length < 10_000 || style.length < 1_000)
+    throw new Error("dist/webview.{js,css} look empty — run node ./scripts/build.mjs");
   new Function(script); // throws on syntax errors
-  await rm(out, { recursive: true, force: true });
 }
-
 const sampleFile = path.join(workspacePath, "src", "example.ts");
 await mkdir(path.dirname(sampleFile), { recursive: true });
 const sampleLines = [
@@ -234,7 +212,11 @@ try {
   await page.waitForTimeout(300);
   if ((await contentFrame.locator("#messages").textContent()).includes("leaked"))
     throw new Error("A stream from another conversation leaked into the active view");
-  if ((await contentFrame.locator("#send").isEnabled()) !== true)
+  // The composer must not stay in its running state (send hidden / stop shown) after a foreign run ends.
+  if (
+    !(await contentFrame.locator("#send").isVisible()) ||
+    (await contentFrame.locator("#stop").isVisible())
+  )
     throw new Error("A foreign stream-end must not leave the composer locked");
 
   // Mode toggle is per conversation and sticks after switching (no bounce back).
@@ -468,7 +450,14 @@ try {
   // Composer order: prompt → attach → mode toggles → permission → model → send.
   if (focusedId !== "attach")
     throw new Error(`Unexpected keyboard focus after prompt: ${focusedId}`);
-  // Send button sits inside the composer card with breathing room, not flush against its edge.
+  // Send button sits inside the composer card with breathing room, not flush against its edge
+  // (measured in the idle state; a hidden button has a zero rect).
+  await contentFrame.locator("html").evaluate(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "state", messages: [], running: false } }),
+    );
+  });
+  await contentFrame.locator("#send").waitFor({ state: "visible", timeout: 5000 });
   const composerGeometry = await contentFrame.locator("html").evaluate(() => {
     const card = document.querySelector(".composer").getBoundingClientRect();
     const send = document.querySelector("#send").getBoundingClientRect();

@@ -1,0 +1,86 @@
+/*
+ * Evir webview theme: maps the desktop design tokens onto VS Code's theme variables, so the
+ * shared shadcn components follow the user's color theme without any theme detection.
+ * Tailwind 4 reads these through @theme; components use bg-surface / text-muted / border etc.
+ */
+@import "tailwindcss";
+@source "../../../src/components/ui";
+@source "./";
+
+@theme {
+  --color-background: var(--vscode-sideBar-background);
+  --color-surface: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  --color-surface-subtle: var(--vscode-sideBar-background);
+  --color-surface-hover: var(--vscode-list-hoverBackground);
+  --color-surface-elevated: var(--vscode-editorWidget-background);
+  --color-code-background: var(--vscode-textCodeBlock-background, var(--vscode-editor-background));
+  --color-foreground: var(--vscode-foreground);
+  --color-muted: var(--vscode-descriptionForeground);
+  --color-border: var(--vscode-widget-border);
+  --color-border-strong: var(--vscode-focusBorder);
+  --color-primary: var(--vscode-button-background);
+  --color-primary-hover: var(--vscode-button-hoverBackground);
+  --color-primary-fg: var(--vscode-button-foreground);
+  --color-secondary: var(--vscode-button-secondaryBackground);
+  --color-secondary-foreground: var(--vscode-button-secondaryForeground);
+  --color-muted-foreground: var(--vscode-descriptionForeground);
+  --color-sidebar: var(--vscode-sideBar-background);
+  --color-focus: var(--vscode-focusBorder);
+  --color-ring: var(--vscode-focusBorder);
+  --color-success: var(--vscode-testing-iconPassed, #73c991);
+  --color-danger: var(--vscode-errorForeground);
+  --color-warning: var(--vscode-charts-yellow, #c4a000);
+  --color-accent: var(--vscode-textLink-foreground);
+  --color-accent-foreground: var(--vscode-foreground);
+  --color-destructive: var(--vscode-errorForeground);
+  --color-destructive-foreground: var(--vscode-button-foreground);
+  --color-popover: var(--vscode-editorWidget-background);
+  --color-popover-foreground: var(--vscode-foreground);
+  --color-card: var(--vscode-editorWidget-background);
+  --color-card-foreground: var(--vscode-foreground);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+
+  --font-sans: var(--vscode-font-family);
+  --font-size: var(--vscode-font-size);
+}
+
+:root {
+  color-scheme: light dark;
+  --background: var(--color-background);
+  --surface: var(--color-surface);
+  --surface-elevated: var(--color-surface-elevated);
+  --surface-hover: var(--color-surface-hover);
+  --foreground: var(--color-foreground);
+  --muted-foreground: var(--color-muted);
+  --border: var(--color-border);
+  --border-strong: var(--color-border-strong);
+  --primary: var(--color-primary);
+  --primary-hover: var(--color-primary-hover);
+  --primary-foreground: var(--color-primary-fg);
+  --sidebar: var(--color-sidebar);
+  --focus: var(--color-focus);
+  --ring: var(--color-ring);
+  --success: var(--color-success);
+  --danger: var(--color-danger);
+  --warning: var(--color-warning);
+  --accent: var(--color-accent);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  font-size: var(--vscode-font-size);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}

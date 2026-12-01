@@ -82,7 +82,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** Re-renders every attached webview with the new catalog; each webview re-requests its state on load. */
   private relocalize(): void {
     for (const webview of [this.view?.webview, this.panel?.webview]) {
-      if (webview) webview.html = webviewHtml(webview, strings());
+      if (webview)
+        void webviewHtml(webview, strings()).then((html) => {
+          if (webview) webview.html = html;
+        });
     }
   }
 
@@ -106,7 +109,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /** Wires one webview (sidebar view or editor panel) to the shared message handler. */
   private attach(webview: vscode.Webview): void {
-    webview.html = webviewHtml(webview, strings());
+    void webviewHtml(webview, strings()).then((html) => {
+      webview.html = html;
+    });
     // A freshly attached webview has not posted `ready` yet; arm a new promise for it.
     this.resetReady();
     this.disposables.push(
@@ -487,7 +492,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         await this.providerStore.whenReady();
         const profile = await this.providerStore.save(message.config, message.apiKey);
         await this.providerStore.selectProfile(profile.id);
-        await this.notice("info", text.configured);
+        await this.notice("info", text.configured, "configured");
         await this.sendState();
       }
       if (message.type === "select-profile") {
@@ -506,7 +511,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         await this.sendState();
       }
       if (message.type === "edit-profile") {
-        await this.post({ type: "open-config", editId: message.id });
+        // The state only lists {id, name, modelId, protocolId}; the form needs the full profile.
+        await this.post({
+          type: "open-config",
+          editId: message.id,
+          profile: this.providerStore.get(message.id),
+        });
       }
       if (message.type === "update-setting") {
         const value =
@@ -904,8 +914,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     });
   }
 
-  private notice(level: "info" | "warning" | "error", message: string): Thenable<boolean> {
-    return this.post({ type: "notice", level, message });
+  private notice(
+    level: "info" | "warning" | "error",
+    message: string,
+    code?: "configured",
+  ): Thenable<boolean> {
+    return this.post({ type: "notice", level, message, ...(code ? { code } : {}) });
   }
 
   private post(message: HostMessage): Thenable<boolean> {
