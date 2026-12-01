@@ -101,6 +101,13 @@ test("streaming does not yank a reader who scrolled upward", async ({ page }) =>
     page.locator(".composer-wrap").getByRole("button", { name: "Stop", exact: true }),
   ).toBeVisible();
   const area = page.locator(".messages-area");
+  // Let the initial "scroll to latest" from seeding settle first; on a slow runner it can land
+  // after we scrolled up, which looked like streaming yanking the reader (flaky, not a bug).
+  await expect
+    .poll(async () =>
+      area.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight),
+    )
+    .toBeLessThan(80);
   await area.evaluate((element) => {
     element.scrollTop = 0;
     element.dispatchEvent(new Event("scroll"));
