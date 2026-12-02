@@ -70,14 +70,14 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "shiki": "^4.4.3",
-    "smol-toml": "^1.8.0",
+    "smol-toml": "^1.9.1",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.6.0",
     "vega": "^6.4.0",
     "vega-embed": "^7.1.0",
     "vega-lite": "^6.4.3",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3",
+    "zod": "^4.6.7",
     "zustand": "^5.0.0"
   },
   "devDependencies": {
