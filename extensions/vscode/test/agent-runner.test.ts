@@ -87,8 +87,9 @@ describe("AgentRunner", () => {
     expect(test.execute).not.toHaveBeenCalled();
     expect(JSON.stringify(test.receivedMessages[1])).toContain("User denied this tool call");
     // P0-4: a refused write followed by "Done" is NOT a clean completion.
-    expect(result.content).toContain("Done");
-    expect(result.content).toContain("Not finished: write_file (denied by user)");
+    expect(result.content).toBe("Done");
+    // The caveat is the host's localized notice; the reply must not carry an English sentence.
+    expect(result.content).not.toContain("Not finished");
     expect(result.unresolvedFailures).toEqual(["write_file (denied by user)"]);
   });
 
@@ -187,7 +188,8 @@ describe("AgentRunner", () => {
       requestApproval: test.requestApproval,
     });
     expect(result.unresolvedFailures).toEqual(["write_file (EACCES: permission denied)"]);
-    expect(result.content).toContain("Not finished");
+    // Localized by the host notice, never appended to the reply.
+    expect(result.content).not.toContain("Not finished");
   });
 
   it("records deterministic evidence after an approved workspace write", async () => {

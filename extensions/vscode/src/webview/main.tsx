@@ -66,7 +66,10 @@ function App() {
       const data = event.data as HostMessage;
       if (!data || typeof data !== "object" || !("type" in data)) return;
       if (data.type === "state") {
-        setState((previous) => ({ ...previous, ...data }));
+        // postMessage drops undefined keys, so a state WITHOUT activeSessionId (a draft) must
+        // still clear the previous one — otherwise the header keeps acting on a stale session.
+        const activeSessionId = data.activeSessionId;
+        setState((previous) => ({ ...previous, ...data, activeSessionId }));
         return;
       }
       // Everything that is not `state` (stream-*, approval, activity, notice, insert-text, focus,
