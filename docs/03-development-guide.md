@@ -165,12 +165,12 @@ Tag 格式固定为 `v<MAJOR>.<MINOR>.<PATCH>`：
 - 合法：`v0.1.0`、`v1.0.0`、`v2.3.4`。
 - 非法：`1.0.0`、`v1.0`、`v01.2.3`、`v1.2.3-beta.1`、`latest`。
 - 三段数字不得有前导零；当前流程只接受稳定版，不接受 prerelease 或 build metadata。
-- Tag 版本必须同时等于根 `package.json`、VS Code 扩展和 CLI 的 `version`。
+- Tag 版本必须同时等于根 `package.json`、`packages/cli/package.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 的 `version`（桌面 + CLI）。VS Code 扩展**独立版本号、独立发布**，见 10.3。
 
 发布流程：
 
 1. 在 `main` 上完成本地质量检查：`pnpm check`。
-2. 同步更新 `package.json`、`extensions/vscode/package.json`、`packages/cli/package.json` 和 changelog。
+2. 同步更新根 `package.json`、`packages/cli/package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 和 changelog。
 3. 本地校验：`pnpm release:validate-tag vX.Y.Z`。
 4. 创建带说明的 Tag：`git tag -a vX.Y.Z -m "Evir vX.Y.Z"`。
 5. 推送 Tag：`git push origin vX.Y.Z`。此时 Quality 与 Desktop Release 两个 workflow 才会启动。
@@ -180,11 +180,21 @@ Tag 格式固定为 `v<MAJOR>.<MINOR>.<PATCH>`：
 
 - VS Code：真实安装/激活、Ask、停止、Agent 审批、Diff/回滚、Light/Dark/High Contrast、窄侧栏和卸载。
 - CLI：tarball 安装、`--version`、`configure`、`doctor`、参数/stdin Ask、Agent 审批、非交互拒绝、Ctrl+C、退出码和卸载。
-- 当前 workflow 只生成并上传 VSIX 与 CLI tarball，不等于已完成 Marketplace、Open VSX 或 npm 发布。
+- 这个 workflow 只生成并上传 VSIX 与 CLI tarball 作为 Artifact；Marketplace 发布走 10.3 的独立流程。
 - macOS Release 必须同时出现 `evir-macos-arm64` 与 `evir-macos-x64` Artifact；分别检查 Apple Silicon 和 Intel DMG。任一架构缺失时不得发布 Release。
 - Apple Silicon target 为 `aarch64-apple-darwin`，Intel target 为 `x86_64-apple-darwin`。本地交叉检查前使用 `rustup target add <target>`；`bundle.targets = "all"` 不能替代这两个 Rust target。
 
 已经推送的发布 Tag 不得覆盖或复用；修复后应递增 PATCH 并创建新 Tag。
+
+### 10.3 VS Code 扩展发布（Marketplace + GitHub Release）
+
+扩展按自己的节奏发布，不跟桌面 tag 走（`vX.Y.Z` 是桌面/CLI 的命名空间）。
+
+1. 改 `extensions/vscode/package.json` 的 `version`，在 `extensions/vscode/CHANGELOG.md` 顶部加 `## X.Y.Z` 小节（GitHub Release 的说明从这里提取）。
+2. 合进 `main`（PR 过 `pnpm check`）。
+3. 触发：`gh workflow run publish-vscode.yml --repo z-Zihan/Evir --ref main`，或者推 tag `vscode-vX.Y.Z`（tag 必须等于扩展版本，否则 workflow 失败）。
+4. Workflow 用 Marketplace Trusted Publishing（OIDC，不需要 PAT）执行 `vsce publish`，成功后把打好的 `.vsix` 附到 GitHub Release `vscode-vX.Y.Z`（已存在则追加）。
+5. 核对：`gh run view <id>` 里出现 `Published zZihan.evir vX.Y.Z`；`gh release view vscode-vX.Y.Z` 有 `evir-vscode.vsix`。Marketplace CDN 滞后时，本机可直接 `code --install-extension <release 里的 vsix>`。
 
 ## 11. 性能检查
 
