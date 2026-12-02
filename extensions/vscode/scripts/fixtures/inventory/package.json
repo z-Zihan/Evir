@@ -1,0 +1,9 @@
+{
+  "name": "inventory-cli",
+  "version": "1.0.0",
+  "description": "A tiny inventory CLI with a deliberate bug",
+  "type": "module",
+  "scripts": {
+    "test": "node tests/run.js"
+  }
+}

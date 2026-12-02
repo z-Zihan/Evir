@@ -768,15 +768,21 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       // Tool calls that were denied/failed and never succeeded make the run
       // incomplete even though the model produced a final answer (P0-4).
       const unresolved: string[] = (result as AgentResult).unresolvedFailures ?? [];
-      const status =
-        controller.signal.aborted || result.stopped
-          ? "stopped"
-          : result.error
-            ? "error"
-            : unresolved.length
-              ? "incomplete"
-              : "complete";
-      const finalContent = result.content || (result.error ? `Error: ${result.error}` : "");
+      const stopped = controller.signal.aborted || result.stopped;
+      const error = stopped ? undefined : result.error;
+      const status = stopped
+        ? "stopped"
+        : error
+          ? "error"
+          : unresolved.length
+            ? "incomplete"
+            : "complete";
+      // A stopped turn keeps whatever text was already shown (or the "Stopped." notice);
+      // the provider's cancellation error must never land in the transcript.
+      const finalContent =
+        result.content ||
+        (stopped ? (result.content ? "" : text.stopped) : error ? `Error: ${error}` : "");
+      void error;
       await this.post({ type: "stream-delta", messageId: assistantId, content: finalContent });
       await this.conversationStore.append(
         {
@@ -793,7 +799,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         status,
         ...(runSessionId ? { sessionId: runSessionId } : {}),
       });
-      if (result.error && !controller.signal.aborted) await this.notice("error", result.error);
+      if (error && !controller.signal.aborted) await this.notice("error", error);
       if (unresolved.length && !controller.signal.aborted) {
         await this.notice(
           "warning",

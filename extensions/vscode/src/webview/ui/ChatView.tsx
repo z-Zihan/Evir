@@ -297,6 +297,8 @@ export function ChatView({
         ))}
         {live.status && (
           <p
+            id="status"
+            role="status"
             className={
               live.status.level === "error"
                 ? "text-danger px-1 pb-1.5 text-[11px]"
@@ -442,7 +444,14 @@ function renameActive(state: State, labels: Strings): void {
   title.replaceWith(input);
   input.focus();
   input.select();
-  const finish = () => input.replaceWith(title);
+  // Enter triggers finish(), which removes the input, which fires blur → finish() again on a
+  // node that is no longer in the tree (NotFoundError). Guard it.
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    input.replaceWith(title);
+  };
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();

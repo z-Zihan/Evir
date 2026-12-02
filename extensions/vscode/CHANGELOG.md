@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.2
+
+Found by driving the extension end to end against a real model (GLM-5.3) in a real VS Code — `scripts/selftest-real.mjs`, 29 checks × English / Chinese / light theme.
+
+- **Stopped runs said "Error: Request cancelled".** The provider's cancellation error was written into the transcript. A stopped turn now keeps what was shown and the host says "Stopped."
+- **Draft state leaked the previous conversation id.** `postMessage` drops `undefined`, so after "New conversation" the header still held the previous id — rename stayed enabled and a click could have acted on the wrong conversation. The webview now clears it explicitly.
+- **Renaming threw a DOM error** (Enter → remove input → blur → remove again). Guarded.
+- **"Explain / analyse" turned into edits.** GLM fixed the bug it noticed while merely asked what the project does. The system instruction now forbids modifying files unless the user asked for a change; the approval card still backs it.
+- **English "Not finished…" appended to Chinese answers.** The caveat is the host's localized notice now; the reply stays the model's words.
+- Connection test notice had no element id; `#status` now exists with `role=status`.
+
 ## 0.8.1
 
 Fixes from 子涵's first real session (七条反馈):

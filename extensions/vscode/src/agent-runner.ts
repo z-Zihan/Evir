@@ -108,7 +108,10 @@ export class AgentRunner {
       );
       visible = joinVisible(visible, turn.content);
       if (turn.error) {
-        return { content: visible, stopped: options.signal.aborted, error: turn.error };
+        // The user pressed Stop: the provider reports a cancellation error, but from the
+        // user's point of view nothing failed. Do not surface it as an error.
+        if (options.signal.aborted) return { content: visible, stopped: true };
+        return { content: visible, stopped: false, error: turn.error };
       }
       if (turn.toolCalls.length === 0) {
         const verification = await this.verificationSummary(
@@ -120,16 +123,11 @@ export class AgentRunner {
         const completed = joinVisible(visible, verification);
         if (verification) options.onEvent?.({ kind: "verification", summary: verification });
         const unresolvedFailures = [...unresolved.values()];
-        const caveat =
-          unresolvedFailures.length > 0
-            ? joinVisible(
-                completed,
-                `\n\nNot finished: ${unresolvedFailures.join("; ")}. The task is incomplete until these succeed.`,
-              )
-            : completed;
-        options.onDelta(caveat);
+        // The host shows the localized "incomplete" notice for these; the reply itself stays
+        // the model's words (an English caveat appended to a Chinese answer looked like a bug).
+        options.onDelta(completed);
         return {
-          content: caveat,
+          content: completed,
           stopped: false,
           ...(unresolvedFailures.length ? { unresolvedFailures } : {}),
         };
@@ -356,6 +354,8 @@ function systemInstruction(workspaceNames: string[]): string {
     "You are Evir's VS Code workspace agent.",
     `Authorized workspace folders: ${workspaceNames.join(", ")}.`,
     "Use tools only when needed to satisfy the user's request.",
+    // Models otherwise "fix" a bug they noticed while merely asked to explain or analyse.
+    "Only modify files when the user asked for a change. For questions, analysis and explanations, read and report — never edit or run commands that change things.",
     "Never guess file contents. Read relevant files before modifying them.",
     "All paths must be relative to an authorized workspace folder.",
     "Prefer targeted edits. write_file replaces a complete file, so preserve unrelated content.",
