@@ -34,7 +34,7 @@ export interface Actions {
 /** Everything the composer / transcript needs beyond `state`: in-flight stream, approvals, activity, notices. */
 export interface LiveState {
   streamText: string;
-  streamId?: string;
+  streamId?: string | undefined;
   approvals: Approval[];
   activity: ActivityRow[];
   status: { text: string; level: "info" | "warning" | "error" } | null;
@@ -50,7 +50,9 @@ export function liveReducer(live: LiveState, message: HostMessage): LiveState {
     case "stream-delta":
       return { ...live, streamText: message.content };
     case "stream-end":
-      return { ...live, streamText: "", approvals: [] };
+      // Only the current run's end; a replaced run's late end must not clear the new one.
+      if (live.streamId !== undefined && live.streamId !== message.messageId) return live;
+      return { ...live, streamText: "", streamId: undefined, approvals: [] };
     case "approval":
       return {
         ...live,

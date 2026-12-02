@@ -220,7 +220,7 @@ async function readFile(
   _signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = pathArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -253,7 +253,7 @@ async function listDirectory(
       ...(extra === undefined ? {} : { extra: extra.slice(0, 200) }),
     });
   dbg("enter");
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = pathArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -276,7 +276,7 @@ async function listDirectory(
 }
 
 async function writeFile(args: Record<string, unknown>, runtime: EvirRuntime): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = writeArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -299,7 +299,7 @@ async function applyPatch(
   args: Record<string, unknown>,
   runtime: EvirRuntime,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = patchArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -323,7 +323,7 @@ async function searchFiles(
   _signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = searchArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -347,7 +347,7 @@ async function searchDocs(
   _signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = searchArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -379,7 +379,7 @@ async function runCommand(
   args: Record<string, unknown>,
   runtime: EvirRuntime,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = commandArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safeCwd = validateWorkspacePath(parsed.data.cwd, runtime);
@@ -425,7 +425,7 @@ async function gitStatus(
   _signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = gitArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -453,7 +453,7 @@ async function gitDiff(
   _signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = gitDiffArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -473,7 +473,7 @@ async function createDirectory(
   args: Record<string, unknown>,
   runtime: EvirRuntime,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = pathArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -499,7 +499,7 @@ async function reportOutput(
   _signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = reportOutputArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -531,7 +531,7 @@ async function fileStat(
   _signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = pathArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
@@ -562,7 +562,7 @@ async function createSnapshot(
   args: Record<string, unknown>,
   runtime: EvirRuntime,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = snapshotArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.file_path, runtime);
@@ -579,7 +579,7 @@ async function restoreSnapshot(
   args: Record<string, unknown>,
   runtime: EvirRuntime,
 ): Promise<ToolResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) return unavailable();
+  if (!runtime.storage) return unavailable();
   const parsed = restoreArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.file_path, runtime);

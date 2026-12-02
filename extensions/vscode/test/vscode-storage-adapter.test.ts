@@ -1,0 +1,260 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const join = path.join.bind(path);
+
+// In-memory vscode.fs double. Enough surface for VSCodeWorkspaceStorage: workspace.fs.{readFile,
+// writeFile, readDirectory, stat, createDirectory, delete}, workspace.fs, Uri.joinPath/file,
+// WorkspaceEdit/Range/Position (applyEdit writes the replacement), File Type flags.
+const disk = new Map<string, Uint8Array>();
+const dirs = new Set<string>();
+let workspaceFolders: Array<{ uri: { fsPath: string }; name: string }> = [];
+const FILE = 1,
+  DIR = 2,
+  SYMLINK = 64;
+
+vi.mock("vscode", () => {
+  const Uri = {
+    file: (p: string) => ({ fsPath: p, scheme: "file", toString: () => `file://${p}` }),
+    joinPath: (base: { fsPath: string }, ...parts: string[]) => ({
+      fsPath: [base.fsPath, ...parts].join("/"),
+      scheme: "file",
+      toString() {
+        return `file://${this.fsPath}`;
+      },
+    }),
+  };
+  const norm = (p: string): string => p.replace(/\/+/g, "/").replace(/\/$/, "");
+  const fs = {
+    readFile: (uri: { fsPath: string }): Promise<Uint8Array> => {
+      const hit = disk.get(norm(uri.fsPath));
+      if (!hit) return Promise.reject(new Error("ENOENT"));
+      return Promise.resolve(hit);
+    },
+    writeFile: (uri: { fsPath: string }, content: Uint8Array): Promise<void> => {
+      const p = norm(uri.fsPath);
+      disk.set(p, content);
+      // Register every ancestor as a directory so readDirectory reports them with the Directory type.
+      const parts = p.split("/");
+      for (let i = 2; i < parts.length; i += 1) dirs.add(parts.slice(0, i).join("/"));
+      return Promise.resolve();
+    },
+    readDirectory: (uri: { fsPath: string }): Promise<[string, number][]> => {
+      const base = norm(uri.fsPath);
+      const names = new Set<string>();
+      for (const key of disk.keys())
+        if (key.startsWith(base + "/")) names.add(key.slice(base.length + 1).split("/")[0]!);
+      for (const d of dirs)
+        if (d.startsWith(base + "/")) names.add(d.slice(base.length + 1).split("/")[0]!);
+      return Promise.resolve(
+        [...names]
+          .sort()
+          .map((name): [string, number] => [name, dirs.has(`${base}/${name}`) ? DIR : FILE]),
+      );
+    },
+    stat: (uri: {
+      fsPath: string;
+    }): Promise<{ type: number; size: number; mtime: number; ctime: number }> => {
+      const p = norm(uri.fsPath);
+      if (dirs.has(p)) return Promise.resolve({ type: DIR, size: 0, mtime: 1, ctime: 1 });
+      const hit = disk.get(p);
+      if (!hit) return Promise.reject(new Error("ENOENT"));
+      return Promise.resolve({ type: FILE, size: hit.length, mtime: 2, ctime: 1 });
+    },
+    createDirectory: (uri: { fsPath: string }): Promise<void> => {
+      dirs.add(norm(uri.fsPath));
+      return Promise.resolve();
+    },
+    delete: (uri: { fsPath: string }): Promise<void> => {
+      disk.delete(norm(uri.fsPath));
+      return Promise.resolve();
+    },
+  };
+  return {
+    Uri,
+    FileType: { File: FILE, Directory: DIR, SymbolicLink: SYMLINK },
+    Position: class {
+      constructor(
+        public line: number,
+        public character: number,
+      ) {}
+    },
+    Range: class {
+      constructor(
+        public start: unknown,
+        public end: unknown,
+      ) {}
+    },
+    WorkspaceEdit: class {
+      edits: Array<{ uri: { fsPath: string }; text: string }> = [];
+      replace(uri: { fsPath: string }, _range: unknown, text: string) {
+        this.edits.push({ uri, text });
+      }
+    },
+    workspace: {
+      fs,
+      get workspaceFolders() {
+        return workspaceFolders;
+      },
+      applyEdit: (edit: {
+        edits: Array<{ uri: { fsPath: string }; text: string }>;
+      }): Promise<boolean> => {
+        for (const e of edit.edits) disk.set(norm(e.uri.fsPath), Buffer.from(e.text, "utf8"));
+        return Promise.resolve(true);
+      },
+    },
+  };
+});
+
+const { VSCodeWorkspaceStorage } = await import("../src/vscode-storage-adapter");
+
+const ROOT = "/ws/project";
+const SNAP = "/global/snapshots";
+
+function setFolders(...paths: string[]) {
+  workspaceFolders = paths.map((p) => ({ uri: { fsPath: p }, name: p.split("/").pop()! }));
+}
+
+beforeEach(() => {
+  disk.clear();
+  dirs.clear();
+  setFolders(ROOT);
+  dirs.add(ROOT);
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("VSCodeWorkspaceStorage", () => {
+  it("reads and writes text files inside the workspace", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await storage.writeFile(`${ROOT}/a.txt`, "hello");
+    expect(await storage.readFile(`${ROOT}/a.txt`)).toBe("hello");
+  });
+
+  it("refuses paths outside every authorized workspace root", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await expect(storage.readFile("/etc/passwd")).rejects.toThrow(
+      /outside the authorized workspaces/,
+    );
+    await expect(storage.writeFile(`${ROOT}/../escape.txt`, "x")).rejects.toThrow(/outside/);
+    setFolders();
+    await expect(storage.readFile(`${ROOT}/a.txt`)).rejects.toThrow(/No workspace folder/);
+  });
+
+  it("applyPatch replaces the first occurrence and fails when old_content is absent", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await storage.writeFile(`${ROOT}/a.ts`, "const a = 1;\nconst a = 1;\n");
+    await storage.applyPatch(`${ROOT}/a.ts`, "const a = 1;", "const a = 2;");
+    expect(await storage.readFile(`${ROOT}/a.ts`)).toBe("const a = 2;\nconst a = 1;\n");
+    await expect(storage.applyPatch(`${ROOT}/a.ts`, "nope", "x")).rejects.toThrow(
+      /old_content not found/,
+    );
+    // `$&` and friends in newContent must be literal, not back-references.
+    await storage.writeFile(`${ROOT}/b.ts`, "x");
+    await storage.applyPatch(`${ROOT}/b.ts`, "x", "$& $1 $$");
+    expect(await storage.readFile(`${ROOT}/b.ts`)).toBe("$& $1 $$");
+  });
+
+  it("searchFiles matches names case-insensitively, skips VCS/build dirs, caps at depth 5 / 200", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await storage.writeFile(`${ROOT}/src/config.ts`, "");
+    await storage.writeFile(`${ROOT}/src/deep/Config.test.ts`, "");
+    await storage.writeFile(`${ROOT}/node_modules/pkg/config.js`, "");
+    await storage.writeFile(`${ROOT}/a/b/c/d/e/f/g/config.deep.ts`, ""); // depth 7
+    const hits = await storage.searchFiles(ROOT, "CONFIG");
+    expect(hits).toContain(`${ROOT}/src/config.ts`);
+    expect(hits).toContain(`${ROOT}/src/deep/Config.test.ts`);
+    expect(hits.some((h: string) => h.includes("node_modules"))).toBe(false);
+    expect(hits.some((h: string) => h.includes("config.deep"))).toBe(false);
+  });
+
+  it("gitStatus reports branch and porcelain entries; not a repo → is_repo false", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    const run = vi.spyOn(storage, "runCommand");
+    run.mockResolvedValueOnce({
+      stdout: "## main...origin/main\n M src/a.ts\n?? new.txt\n",
+      stderr: "",
+      exit_code: 0,
+      success: true,
+    });
+    const status = await storage.gitStatus(ROOT);
+    expect(status).toEqual({
+      is_repo: true,
+      branch: "main",
+      entries: [
+        { status: "M", file: "src/a.ts" },
+        { status: "??", file: "new.txt" },
+      ],
+    });
+    run.mockResolvedValueOnce({
+      stdout: "",
+      stderr: "fatal: not a git repository",
+      exit_code: 128,
+      success: false,
+    });
+    expect((await storage.gitStatus(ROOT)).is_repo).toBe(false);
+  });
+
+  it("snapshots restore the pre-change bytes and refuse when the file changed after sealing", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await storage.writeFile(`${ROOT}/a.ts`, "before");
+    const snap = await storage.createSnapshot(`${ROOT}/a.ts`, "run-1");
+    expect(snap.existed).toBe(true);
+    expect(snap.original_hash).toHaveLength(64);
+
+    await storage.writeFile(`${ROOT}/a.ts`, "after");
+    await storage.sealSnapshot(snap.snapshot_id, "run-1", `${ROOT}/a.ts`);
+    // Newer edits after sealing are refused.
+    await storage.writeFile(`${ROOT}/a.ts`, "after, then user edited");
+    await expect(
+      storage.restoreSnapshot(snap.snapshot_id, "run-1", `${ROOT}/a.ts`),
+    ).rejects.toThrow(/changed after the snapshot was sealed/);
+
+    // Back at the sealed content: restore works.
+    await storage.writeFile(`${ROOT}/a.ts`, "after");
+    expect(await storage.restoreSnapshot(snap.snapshot_id, "run-1", `${ROOT}/a.ts`)).toBe(true);
+    expect(await storage.readFile(`${ROOT}/a.ts`)).toBe("before");
+  });
+
+  it("a snapshot of a file that did not exist deletes it on restore", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    const snap = await storage.createSnapshot(`${ROOT}/new.ts`, "run-2");
+    expect(snap.existed).toBe(false);
+    await storage.writeFile(`${ROOT}/new.ts`, "created by the agent");
+    await storage.sealSnapshot(snap.snapshot_id, "run-2", `${ROOT}/new.ts`);
+    await storage.restoreSnapshot(snap.snapshot_id, "run-2", `${ROOT}/new.ts`);
+    expect((await storage.fileStat(`${ROOT}/new.ts`)).exists).toBe(false);
+  });
+
+  it("rejects snapshot ids that are not component ids", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await expect(storage.createSnapshot(`${ROOT}/a.ts`, "../evil")).rejects.toThrow(
+      /Invalid snapshot run id/,
+    );
+    await expect(storage.restoreSnapshot("../x", "run-1", `${ROOT}/a.ts`)).rejects.toThrow(
+      /Invalid snapshot id/,
+    );
+  });
+
+  it("runCommand returns output + exit code and kills the tree on cancelActiveCommands", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    // runCommand spawns with cwd = the given path, which must exist on the real filesystem.
+    const realRoot = await mkdtemp(join(tmpdir(), "evir-storage-"));
+    setFolders(realRoot);
+    try {
+      const ok = await storage.runCommand(realRoot, "/bin/sh", ["-c", "echo out; echo err 1>&2"]);
+      expect(ok).toMatchObject({ stdout: "out\n", stderr: "err\n", exit_code: 0, success: true });
+      const fail = await storage.runCommand(realRoot, "/bin/sh", ["-c", "exit 3"]);
+      expect(fail).toMatchObject({ exit_code: 3, success: false });
+      // A long-running child is registered and cancelActiveCommands ends it.
+      const long = storage.runCommand(realRoot, "/bin/sh", ["-c", "sleep 30"], 60_000);
+      await new Promise((r) => setTimeout(r, 300));
+      await storage.cancelActiveCommands();
+      const result = await long;
+      expect(result.success).toBe(false);
+    } finally {
+      await rm(realRoot, { recursive: true, force: true });
+    }
+  });
+});

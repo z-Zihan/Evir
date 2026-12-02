@@ -60,7 +60,7 @@ export async function runVerification(
   workspacePath: string,
   runtime: EvirRuntime,
 ): Promise<VerificationResult> {
-  if (runtime.target !== "desktop" || !runtime.storage) {
+  if (!runtime.storage) {
     return {
       command: "skipped (web mode)",
       exitCode: null,
@@ -157,7 +157,7 @@ export async function runVerification(
 }
 
 export async function getGitDiff(workspacePath: string, runtime: EvirRuntime): Promise<string> {
-  if (runtime.target !== "desktop" || !runtime.storage) {
+  if (!runtime.storage) {
     return "Git diff not available in browser mode";
   }
   try {
@@ -175,7 +175,7 @@ export async function getGitStatus(
   entries: Array<{ status: string; file: string }>;
   branch: string | null;
 }> {
-  if (runtime.target !== "desktop" || !runtime.storage) {
+  if (!runtime.storage) {
     return { isRepo: false, entries: [], branch: null };
   }
   try {
