@@ -42,11 +42,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           VERSION="$(node -p "require('./extensions/vscode/package.json').version")"
-          if [ "${{ github.ref_name }}" != "vscode-v${VERSION}" ]; then
-            echo "::error::Tag ${{ github.ref_name }} does not match extensions/vscode/package.json version ${VERSION}"
+          TAG="${GITHUB_REF_NAME}"
+          if [ "$TAG" != "vscode-v${VERSION}" ]; then
+            echo "::error::Tag ${TAG} does not match extensions/vscode/package.json version ${VERSION}"
             exit 1
           fi
       - run: pnpm --dir extensions/vscode check
+      - run: pnpm --dir extensions/vscode build
       - name: Package (.vsix) — also the artifact attached to the GitHub Release
         working-directory: extensions/vscode
         run: npx --yes @vscode/vsce@latest package --no-dependencies --out ../../evir-vscode.vsix
