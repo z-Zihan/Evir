@@ -5,7 +5,7 @@
  *  - webview.css   : Tailwind output (only the classes the components use), tokens mapped to --vscode-*.
  * Both webview artefacts are read at runtime by webview-html.ts and inlined into the HTML (CSP).
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -96,3 +96,13 @@ await writeFile(path.join(dist, "webview.css"), css);
 console.log(
   `  dist/webview.css  ${(css.length / 1024).toFixed(1)}kb  (${candidates.length} class candidates)`,
 );
+
+// The repo's builtin Agent Skills (skills/builtin/<id>/manifest.json + SKILL.md) ship inside the
+// vsix so the extension can route to them like the desktop does.
+const skillsSource = path.join(extensionRoot, "..", "..", "skills", "builtin");
+const skillsTarget = path.join(dist, "skills", "builtin");
+await cp(skillsSource, skillsTarget, {
+  recursive: true,
+  filter: (src) => !src.endsWith("THIRD_PARTY_NOTICES.md"),
+});
+console.log(`  dist/skills/builtin  copied`);

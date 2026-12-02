@@ -6,7 +6,7 @@ import { History, Paperclip, Pencil, Plus, Send, Settings, Trash2, X } from "luc
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import type { Strings } from "../../localization";
-import type { HostMessage, PermissionLevel } from "../../types";
+import type { ConversationMode, HostMessage, PermissionLevel } from "../../types";
 import { openDialog } from "./Dialogs";
 import { post, type State } from "../main";
 import { Badge } from "@/components/ui/badge";
@@ -22,8 +22,8 @@ import {
 } from "./Transcript";
 
 export interface Actions {
-  send: (text: string, mode: "ask" | "agent") => void;
-  setMode: (mode: "ask" | "agent") => void;
+  send: (text: string, mode: ConversationMode) => void;
+  setMode: (mode: ConversationMode) => void;
   setPermission: (level: PermissionLevel) => void;
   selectProfile: (id: string) => void;
   newSession: () => void;
@@ -358,10 +358,11 @@ export function ChatView({
           <p
             id="mode-warning"
             className={
-              (state.mode === "agent" ? "" : "hidden ") + "px-3 pb-1.5 text-[11px] text-muted"
+              (state.mode === "agent" || state.mode === "plan" ? "" : "hidden ") +
+              "px-3 pb-1.5 text-[11px] text-muted"
             }
           >
-            {disclosure || labels.agentDisclosure}
+            {disclosure || (state.mode === "plan" ? labels.planDisclosure : labels.agentDisclosure)}
           </p>
           <ComposerTools
             state={state}
@@ -505,6 +506,19 @@ function ComposerTools({
           className="text-muted aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-sm"
         >
           {labels.ask}
+        </Button>
+        <Button
+          id="plan-mode"
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-pressed={state.mode === "plan"}
+          title={labels.agentHint}
+          disabled={agentBlocked}
+          onClick={() => actions.setMode("plan")}
+          className="text-muted aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-sm"
+        >
+          {labels.plan}
         </Button>
         <Button
           id="agent-mode"

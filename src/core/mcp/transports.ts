@@ -269,6 +269,7 @@ export class HttpMcpTransport implements McpTransport {
   private async headers(): Promise<Record<string, string>> {
     return {
       ...(await this.headerPromise),
+      ...(this.server.headers ?? {}),
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       ...(this.sessionId ? { "Mcp-Session-Id": this.sessionId } : {}),

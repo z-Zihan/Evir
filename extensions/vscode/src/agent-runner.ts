@@ -1,6 +1,13 @@
 import type { ProviderConfig } from "./types";
 import type { ProviderClient } from "./provider-client";
-import type { PermissionLevel } from "./types";
+import type { ConversationMode, PermissionLevel } from "./types";
+import {
+  autoApproves,
+  type AutoApproveKind,
+  type AutoApprovePolicy,
+  policyForLevel,
+} from "./auto-approve";
+import { commandRiskLevel } from "../../../src/core/security/command-risk";
 import {
   resolveSubagentType,
   SUBAGENT_MAX_STEPS,
@@ -54,6 +61,14 @@ interface ModelMessage {
 }
 
 export interface AgentRunnerRunOptions {
+  /** Skill sections matched for this request (see skills.ts). */
+  skills?: string | undefined;
+  /** Project rules (`.evir/rules.md` + `evir.rules`), appended to the system instruction. */
+  rules?: { text: string; sources: string[] };
+  /** "plan" restricts the tool set to read-only tools; "agent" is the full set. */
+  mode?: ConversationMode;
+  /** Explicit auto-approve switches; defaults to the preset for `permission`. */
+  autoApprove?: AutoApprovePolicy;
   config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">;
   apiKey: string;
   history: Array<{ role: "user" | "assistant" | "tool"; content: string }>;
@@ -78,12 +93,22 @@ export class AgentRunner {
   ) {}
 
   async run(options: AgentRunnerRunOptions): Promise<AgentResult> {
-    const tools = options.tools ?? this.workspaceTools.list();
+    // Plan mode: read-only tools only (the desktop's L1 profile for plan).
+    const allTools = options.tools ?? this.workspaceTools.list();
+    const tools =
+      options.mode === "plan" ? allTools.filter((tool) => tool.risk === "read") : allTools;
     const definitions = tools.map(toProviderTool);
     const messages: ModelMessage[] = [
       {
         role: "system",
-        content: options.systemInstruction ?? systemInstruction(options.workspaceNames),
+        content:
+          options.systemInstruction ??
+          systemInstruction(
+            options.workspaceNames,
+            options.mode,
+            options.rules?.text,
+            options.skills,
+          ),
       },
       ...options.history.map((message) => ({ ...message })),
     ];
@@ -200,6 +225,7 @@ export class AgentRunner {
     permission?: PermissionLevel,
     runOptions?: AgentRunnerRunOptions,
   ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean; failure?: string }> {
+    const policy = runOptions?.autoApprove ?? policyForLevel(permission ?? "ask-each");
     const tool = tools.find((candidate) => candidate.name === name);
     if (!tool) {
       onEvent?.({ kind: "tool-failed", tool: name, reason: "unknown tool" });
@@ -220,7 +246,10 @@ export class AgentRunner {
         "read-only mode",
       );
     }
-    if (tool.risk !== "read" && !(permission === "auto-write" && tool.risk === "write")) {
+    // Auto-approve is decided per call by what the tool does (edit / safe command / risky
+    // command); reads never ask. Anything the policy does not cover goes to the approval card.
+    const kind = autoApproveKind(tool, args);
+    if (tool.risk !== "read" && !autoApproves(policy, kind)) {
       onEvent?.({ kind: "approval-waiting", tool: tool.name, risk: tool.risk });
       const approved = await requestApproval({
         title: tool.name,
@@ -349,10 +378,25 @@ function toProviderTool(tool: ExtensionTool): unknown {
   };
 }
 
-function systemInstruction(workspaceNames: string[]): string {
+/**
+ * Same mode hints as the desktop (src/i18n/locales/en.json chat.modeHints): Agent must use tools
+ * instead of claiming it cannot; Plan is read-only. English only on purpose — this is the model's
+ * instruction, not UI copy.
+ */
+export function systemInstruction(
+  workspaceNames: string[],
+  mode?: ConversationMode,
+  rules?: string,
+  skills?: string,
+): string {
+  const modeHint =
+    mode === "plan"
+      ? "You are in Plan mode. You can use read-only tools (read_file, list_directory, search_files, git_status, git_diff) to analyze the project. Do not modify any files. Produce a concrete, step-by-step plan the user can execute; be specific about files and changes."
+      : "You are in Agent mode. You have access to local file system tools, terminal commands, and git operations. When the user asks you to read, modify, or analyze files, you MUST use the available tools rather than saying you cannot. Always use tools to accomplish tasks — never say you cannot access the file system.";
   return [
     "You are Evir's VS Code workspace agent.",
     `Authorized workspace folders: ${workspaceNames.join(", ")}.`,
+    modeHint,
     "Use tools only when needed to satisfy the user's request.",
     // Models otherwise "fix" a bug they noticed while merely asked to explain or analyse.
     "Only modify files when the user asked for a change. For questions, analysis and explanations, read and report — never edit or run commands that change things.",
@@ -361,7 +405,25 @@ function systemInstruction(workspaceNames: string[]): string {
     "Prefer targeted edits. write_file replaces a complete file, so preserve unrelated content.",
     "Run an appropriate check, test, or build before claiming a code task is complete.",
     "Do not claim success when a tool failed or verification was not performed.",
+    ...(rules
+      ? [
+          "",
+          "# Project rules",
+          "Follow these project rules; they refine, never override, the instructions above.",
+          rules,
+        ]
+      : []),
+    ...(skills ? ["", skills] : []),
   ].join("\n");
+}
+
+/** What a call does, for the auto-approve policy; commands are classified by the shared classifier. */
+export function autoApproveKind(tool: ExtensionTool, args: unknown): AutoApproveKind {
+  if (tool.name === "run_command") {
+    const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+    return commandRiskLevel(record) === "L1" ? "safe-command" : "risky-command";
+  }
+  return "edit";
 }
 
 function approvalDetail(tool: ExtensionTool, args: unknown): string {

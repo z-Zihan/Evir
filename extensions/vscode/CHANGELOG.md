@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.9.0 — parity with the desktop's feature set
+
+子涵: "别人家的产品可以设置的东西很多，至少把 Evir 项目上带的功能都加上". Research notes: `evir-vscode/调研-Evir扩展功能对齐-20261202.md` (in the Evir repo under `extensions/vscode/docs/`). Every feature below reuses the desktop's core code where it exists.
+
+### Plan mode
+
+Ask · **Plan** · Agent. Plan gives the model read-only tools only (`read_file`, `list_directory`, `search_files`, `git_status`, `git_diff`, `file_stat`) and asks for a concrete plan — it cannot modify files, so nothing needs approval. Same tool profile as the desktop's plan mode. The Agent hint now also tells the model to use tools instead of claiming it cannot (desktop wording).
+
+### Auto-approve matrix (Settings → Conversation)
+
+Per-action switches instead of the old three coarse levels — the model Cline uses: **Edit files**, **Run safe commands** (the shared risk classifier's L1: `npm test`, `git status`, `ls`…), **Run every command** (L3/L4 — `npm publish`, `sudo`, `rm -rf`; dangerous). Reads never ask. Anything not covered still shows the approval card; the composer's permission select remains as a quick preset. Settings: `evir.autoApprove.edits` / `.safeCommands` / `.allCommands`.
+
+### Rules (Settings → Conversation)
+
+Standing instructions for the agent: `<workspace>/.evir/rules.md` (project, commit it) and `evir.rules` (global). Appended to the system instruction under "Project rules", after the built-in instructions. Like Continue's `rules` / Cline's `.clinerules`.
+
+### Skills (Settings → Skills)
+
+The Evir repo's 35 builtin skills (`skills/builtin/*` — systematic-debugging, test-driven-development, code-review, release-planning…) ship inside the vsix. Each has triggers; the desktop's `routeSkill` matches them against the message and the matched SKILL.md text (max 3) is appended to the system instruction. Toggle per skill; disabled skills are never routed. Project skills in `<workspace>/.evir/skills/<id>/SKILL.md` and user skills in `~/.evir/skills/` (front-matter `name` / `description` / `triggers`), both override builtin ids.
+
+### MCP servers (Settings → MCP)
+
+Add stdio servers (command, args, cwd) or streamable-http servers (url, headers). List shows state and tool count; connect / disconnect / enable / edit / remove. Servers start lazily on the first Agent run; their tools join the runner as `execute` (stdio) / `write` (http) risk, so the same approval policy applies. New Node stdio transport implements the shared `McpTransport` contract (JSON-RPC over newline-delimited stdio, process group kill). The shared `McpClient`, `createDefinition` and `HttpMcpTransport` are reused as-is (`HttpMcpServer.headers` / `StdioMcpServer.env` added as optional plain fields for hosts without a keychain).
+
+### Settings
+
+Five tabs now: Conversation (mode, language, send key, step limit, activity, **Rules**, **Auto approve**) · **Skills** · **MCP** · Feedback · About. Tabs scroll horizontally on narrow sidebars.
+
+### QA
+
+- `scripts/qa-parity.mjs` (real GLM, real VS Code, 18 checks): Plan is read-only and produces a plan without a card; `.evir/rules.md` reaches the model (a codename only the rules know); auto-approve edits writes without a card while commands still ask; a builtin skill shapes the answer when enabled; a local stdio MCP server (fixture `scripts/fixtures/mcp-echo/`) connects, lists 2 tools, the agent calls `echo`, the result reaches the model behind the approval card.
+- `selftest-real.mjs` 29 checks × en / zh / light, `visual-qa.mjs` ×3, `qa-shared-tools.mjs` — all green.
+- Both real-model harnesses now exit with a logged `FATAL` line instead of dying silently when the VS Code window is closed under them.
+
 ## 0.8.2
 
 Found by driving the extension end to end against a real model (GLM-5.3) in a real VS Code — `scripts/selftest-real.mjs`, 29 checks × English / Chinese / light theme.

@@ -2,7 +2,7 @@
   "name": "evir",
   "displayName": "Evir — local-first AI agent (bring your own model)",
   "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "publisher": "zZihan",
   "license": "MIT",
   "repository": {
@@ -214,11 +214,17 @@
           "type": "string",
           "enum": [
             "ask",
+            "plan",
             "agent"
           ],
           "default": "agent",
           "description": "Default mode for new conversations. Agent requires a trusted local workspace and a tool-capable model.",
-          "markdownDescription": "Default mode for new conversations. `agent` lets the model decide when to read or edit files (writes and commands still need approval); it falls back to `ask` with a visible reason when the workspace is not trusted/local or the model is not tool-capable. `ask` never touches the workspace."
+          "markdownDescription": "Default mode for new conversations. `agent` lets the model decide when to read or edit files (writes and commands still need approval); it falls back to `ask` with a visible reason when the workspace is not trusted/local or the model is not tool-capable. `ask` never touches the workspace.",
+          "enumDescriptions": [
+            "Ask: plain Q&A about what you paste; no file access.",
+            "Plan: read-only tools (read, list, search, git) to analyse the project and propose a plan; never modifies files.",
+            "Agent: full tools — read, edit, run commands — behind the approval policy."
+          ]
         },
         "evir.language": {
           "type": "string",
@@ -259,6 +265,27 @@
           "type": "boolean",
           "default": true,
           "description": "Show the Agent tool activity timeline above the composer."
+        },
+        "evir.autoApprove.edits": {
+          "type": "boolean",
+          "default": false,
+          "markDownDescription": "Auto-approve file edits (write_file, apply_patch) without the approval card. Commands still ask."
+        },
+        "evir.autoApprove.safeCommands": {
+          "type": "boolean",
+          "default": false,
+          "markDownDescription": "Auto-approve commands the risk classifier rates safe (npm test, git status, ls …). Risky commands still ask."
+        },
+        "evir.autoApprove.allCommands": {
+          "type": "boolean",
+          "default": false,
+          "markDownDescription": "Auto-approve every command, including risky ones (npm publish, sudo, rm -rf). Implies safe commands. **Dangerous.**"
+        },
+        "evir.rules": {
+          "type": "string",
+          "default": "",
+          "editPresentation": "multilineText",
+          "markDownDescription": "Standing instructions appended to the agent's system prompt in every workspace (markdown). Per-project rules go in `.evir/rules.md` inside the workspace."
         }
       }
     },
