@@ -31,7 +31,7 @@ Five tabs now: Conversation (mode, language, send key, step limit, activity, **R
 ### QA
 
 - `scripts/qa-parity.mjs` (real GLM, real VS Code, 18 checks): Plan is read-only and produces a plan without a card; `.evir/rules.md` reaches the model (a codename only the rules know); auto-approve edits writes without a card while commands still ask; a builtin skill shapes the answer when enabled; a local stdio MCP server (fixture `scripts/fixtures/mcp-echo/`) connects, lists 2 tools, the agent calls `echo`, the result reaches the model behind the approval card.
-- `selftest-real.mjs` 29 checks × en / zh / light, `visual-qa.mjs` ×3, `qa-shared-tools.mjs` — all green.
+- `selftest-real.mjs` 29 checks × en / zh / light, `visual-qa.mjs` ×3, `qa-shared-tools.mjs` — all green (zh parity 18/19 once: the model answered without using any tool — behaviour, not the extension).
 - Both real-model harnesses now exit with a logged `FATAL` line instead of dying silently when the VS Code window is closed under them.
 
 ## 0.8.2
