@@ -270,11 +270,52 @@ describe("ConversationStore", () => {
     expect(store.list()).toHaveLength(1);
   });
 
-  it("lets Ask stick on a fresh install with no conversations yet", async () => {
+  it("keeps Ask as a draft pick on a fresh install and applies it to the first message, without creating an empty record", async () => {
     const fixture = contextFixture();
     const store = new ConversationStore(fixture.context);
     await store.setMode("ask");
-    expect(store.active()?.mode).toBe("ask");
+    expect(store.active()).toBeUndefined();
+    expect(store.list()).toHaveLength(0);
+    expect(store.pendingMode()).toBe("ask");
+    const session = await store.append({ id: "u1", role: "user", content: "hi", createdAt: 1 });
+    expect(session?.mode).toBe("ask");
+    expect(store.pendingMode()).toBeUndefined();
+  });
+
+  it("a new conversation is a draft: nothing persisted until the first message", async () => {
+    const fixture = contextFixture();
+    const store = new ConversationStore(fixture.context);
+    await store.append({ id: "u1", role: "user", content: "first", createdAt: 1 });
+    expect(store.list()).toHaveLength(1);
+    await store.startDraft();
+    expect(store.active()).toBeUndefined();
+    expect(store.list()).toHaveLength(1);
+    await store.setPermission("read-only");
+    expect(store.list()).toHaveLength(1);
+    const second = await store.append({ id: "u2", role: "user", content: "second", createdAt: 2 });
+    expect(store.list()).toHaveLength(2);
+    expect(second?.permission).toBe("read-only");
+  });
+
+  it("drops empty conversations left over from older builds on load", () => {
+    const fixture = contextFixture();
+    fixture.workspace.set("evir.conversations", {
+      version: 2,
+      activeId: "empty",
+      sessions: [
+        { id: "empty", title: "", createdAt: 1, updatedAt: 1, messages: [] },
+        {
+          id: "real",
+          title: "hi",
+          createdAt: 2,
+          updatedAt: 2,
+          messages: [{ id: "u1", role: "user", content: "hi", createdAt: 2 }],
+        },
+      ],
+    });
+    const store = new ConversationStore(fixture.context);
+    expect(store.list().map((s) => s.id)).toEqual(["real"]);
+    expect(store.active()?.id).toBe("real");
   });
 
   it("migrates the legacy single conversation on first load", async () => {

@@ -317,10 +317,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   private feedbackDiagnostics(include: boolean): string | undefined {
     if (!include) return undefined;
-    const ext = vscode.extensions.getExtension("zZihan.evir");
     return diagnosticsMarkdown({
-      extensionVersion:
-        (ext?.packageJSON as { version?: string } | undefined)?.version ?? "unknown",
+      extensionVersion: this.extensionVersion(),
       vscodeVersion: vscode.version,
       os:
         process.platform === "darwin"
@@ -373,16 +371,22 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** Starts a new conversation; the previous one stays in history. */
   async newConversation(): Promise<void> {
     this.stop();
-    await this.conversationStore.create(
-      vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent"),
-      this.providerStore.activeProfileId,
-    );
+    // Draft only: the conversation is created when the first message is sent, so an
+    // unused "new" never becomes an empty entry in the list.
+    await this.conversationStore.startDraft();
     await this.sendState();
+  }
+
+  private extensionVersion(): string {
+    const ext = vscode.extensions.getExtension("zZihan.evir");
+    return (ext?.packageJSON as { version?: string } | undefined)?.version ?? "unknown";
   }
 
   private currentMode(): ConversationMode {
     const session = this.conversationStore.active();
     if (session?.mode) return session.mode;
+    const pending = this.conversationStore.pendingMode();
+    if (pending) return pending;
     return vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent");
   }
 
@@ -433,7 +437,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (confirmed !== text.deleteConversation) return;
     if (session.id === this.conversationStore.active()?.id) this.stop();
     await this.conversationStore.delete(session.id);
-    if (!this.conversationStore.active()) await this.conversationStore.create();
+    // No record is created here: with nothing left, the view is a fresh draft.
     await this.restoreActiveProfile();
     await this.sendState();
   }
@@ -682,7 +686,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       // The desktop's tool set, running on the VS Code workspace (shared read/write/patch/
       // search/git/snapshot tools + command risk classifier). One runtime per run.
       const runPermission =
-        this.conversationStore.get(runSessionId ?? "")?.permission ?? "ask-each";
+        this.conversationStore.get(runSessionId ?? "")?.permission ??
+        this.conversationStore.pendingPermission() ??
+        "ask-each";
       const shared = createSharedToolRuntime({
         permission: runPermission,
         snapshotsRoot: this.context.globalStorageUri,
@@ -923,10 +929,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /** Mode the user has chosen for the active conversation; falls back to the `evir.defaultMode` setting. */
   private selectedMode(): ConversationMode {
-    return (
-      this.conversationStore.active()?.mode ??
-      vscode.workspace.getConfiguration("evir").get<ConversationMode>("defaultMode", "agent")
-    );
+    return this.currentMode();
   }
 
   private async sendState(mode?: ConversationMode): Promise<void> {
@@ -954,13 +957,17 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       })),
       activeSessionId: this.conversationStore.active()?.id,
       activeTitle: this.conversationStore.active()?.title ?? "",
-      permission: this.conversationStore.active()?.permission ?? "ask-each",
+      permission:
+        this.conversationStore.active()?.permission ??
+        this.conversationStore.pendingPermission() ??
+        "ask-each",
       settings: this.readSettings(),
       ...(this.providerStore.getLoadError()
         ? { loadError: this.providerStore.getLoadError() }
         : {}),
       messages: [...(this.conversationStore.active()?.messages ?? [])],
       running: Boolean(this.controller),
+      version: this.extensionVersion(),
       ...(workspaceFolder ? { workspaceName: workspaceFolder.name } : {}),
       workspaceTrusted: vscode.workspace.isTrusted,
       workspaceLocal: Boolean(

@@ -44,12 +44,20 @@ const fileSchema = z.object({
 export class ConversationStore {
   private sessions: Session[] = [];
   private activeId: string | undefined;
+  /** Mode picked while on an unsaved draft; applied when the first message creates the record. */
+  private draftMode: ConversationMode | undefined;
+  private draftPermission: PermissionLevel | undefined;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     const raw = context.workspaceState.get<unknown>(SESSIONS_KEY);
     const parsed = fileSchema.safeParse(raw);
     if (parsed.success) {
-      this.sessions = parsed.data.sessions;
+      // Conversations without messages are drafts, not history: drop them (older builds
+      // persisted a record on "new conversation", which piled up as empty entries).
+      this.sessions = parsed.data.sessions.filter((session) => session.messages.length > 0);
+      if (this.sessions.length !== parsed.data.sessions.length) {
+        void this.persist();
+      }
       this.activeId =
         parsed.data.activeId && this.has(parsed.data.activeId)
           ? parsed.data.activeId
@@ -96,6 +104,22 @@ export class ConversationStore {
   }
 
   /** Creates and activates a new conversation. */
+  /**
+   * Start a new conversation as a draft: nothing is persisted until the first message is
+   * appended (see `append`, which creates the record then). `active()` is undefined meanwhile.
+   */
+  async startDraft(): Promise<void> {
+    this.activeId = undefined;
+    this.draftMode = undefined;
+    this.draftPermission = undefined;
+    await this.persist();
+  }
+
+  /** Mode for the conversation that does not exist yet (draft), if the user picked one. */
+  pendingMode(): ConversationMode | undefined {
+    return this.activeId ? undefined : this.draftMode;
+  }
+
   async create(mode?: ConversationMode, profileId?: string): Promise<Session> {
     const now = Date.now();
     const session: Session = {
@@ -122,14 +146,30 @@ export class ConversationStore {
 
   /** Permission level of the active conversation (how much the Agent may do without asking). */
   async setPermission(level: PermissionLevel): Promise<void> {
-    const session = this.active() ?? (await this.create());
+    // On a draft there is no record to store it on; the caller keeps it as the default
+    // (evir.agent.permission) and it is written onto the conversation with the first message.
+    const session = this.active();
+    if (!session) {
+      this.draftPermission = level;
+      return;
+    }
     session.permission = level;
     await this.persist();
   }
 
+  /** Permission picked on a draft (see setPermission). */
+  pendingPermission(): PermissionLevel | undefined {
+    return this.activeId ? undefined : this.draftPermission;
+  }
+
   /** Sets the mode of the active conversation (the toolbar toggle is per conversation). */
   async setMode(mode: ConversationMode): Promise<void> {
-    const session = this.active() ?? (await this.create(mode));
+    // On a draft, remember the choice instead of creating an empty record for it.
+    const session = this.active();
+    if (!session) {
+      this.draftMode = mode;
+      return;
+    }
     session.mode = mode;
     await this.persist();
   }
@@ -162,7 +202,13 @@ export class ConversationStore {
     const explicit = meta?.sessionId ? this.get(meta.sessionId) : undefined;
     // A reply for a conversation that was deleted meanwhile is dropped, never re-created.
     if (meta?.sessionId && !explicit) return undefined;
-    const target = explicit ?? this.active() ?? (await this.create(meta?.mode, meta?.profileId));
+    const target =
+      explicit ??
+      this.active() ??
+      (await this.create(this.draftMode ?? meta?.mode, meta?.profileId));
+    target.permission = this.draftPermission;
+    this.draftMode = undefined;
+    this.draftPermission = undefined;
     target.messages = [...target.messages, message].slice(-MAX_MESSAGES);
     target.updatedAt = Date.now();
     if (!target.title && message.role === "user") target.title = titleFrom([message]);

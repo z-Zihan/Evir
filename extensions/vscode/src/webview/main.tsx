@@ -38,6 +38,7 @@ const initialState: State = {
   configured: false,
   profiles: [],
   hasApiKey: false,
+  version: "",
   messages: [],
   sessions: [],
   activeTitle: "",

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TextToolCallScanner } from "./text-tool-calls";
 import { openaiChatOptions } from "./request-options";
 import type { ProtocolAdapterId } from "../types";
 import {
@@ -114,12 +115,15 @@ export class OpenAIChatClient implements ProtocolAdapter {
     const toolCallNames = new Map<number, string>();
     const bufferedArguments = new Map<number, string>();
     let streamStarted = false;
+    // GLM-style endpoints may emit tool calls as `<tool_call>…</tool_call>` text; the scanner
+    // turns them into the same events as the structured path so the caller cannot tell the difference.
+    const textScanner = new TextToolCallScanner();
     try {
       const response = await this.request(
         {
           model: params.modelId,
           messages: params.messages,
-          ...(params.tools ? { tools: params.tools } : {}),
+          ...(params.tools ? { tools: params.tools, tool_choice: "auto" } : {}),
           stream: true,
           stream_options: { include_usage: true },
           ...openaiChatOptions(params.options),
@@ -229,7 +233,19 @@ export class OpenAIChatClient implements ProtocolAdapter {
         const choice = Array.isArray(root?.choices) ? record(root.choices[0]) : undefined;
         const delta = record(choice?.delta);
         const content = string(delta?.content);
-        if (content) yield { type: "text-delta", text: content };
+        if (content) {
+          const { text, calls } = textScanner.push(content);
+          if (text) yield { type: "text-delta", text };
+          for (const call of calls) {
+            openToolCalls.add(call.toolCallId);
+            yield { type: "tool-call-start", toolCallId: call.toolCallId, toolName: call.toolName };
+            yield {
+              type: "tool-call-arguments-delta",
+              toolCallId: call.toolCallId,
+              argumentsDelta: call.arguments,
+            };
+          }
+        }
         const toolCalls = Array.isArray(delta?.tool_calls) ? delta.tool_calls : [];
         for (const rawCall of toolCalls) {
           const call = record(rawCall);
@@ -282,6 +298,8 @@ export class OpenAIChatClient implements ProtocolAdapter {
           };
         }
       }
+      const tail = textScanner.flush();
+      if (tail) yield { type: "text-delta", text: tail };
       if (hasFinished) {
         for (const toolCallId of openToolCalls) yield { type: "tool-call-end", toolCallId };
         yield { type: "response-complete", responseId, finishReason };

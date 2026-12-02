@@ -167,16 +167,33 @@ try {
   const defaultPressed = await contentFrame.locator("#agent-mode").getAttribute("aria-pressed");
   if (defaultPressed !== "true") throw new Error("Agent should be the default mode when available");
 
-  // Conversations: new → list → rename → switch.
+  // Conversations: a new one is a draft (no record until the first message) → send one →
+  // rename → new again (draft, nothing in the list for it) → switch back.
   await contentFrame.locator("#new-session").click();
   await contentFrame.locator("#empty").waitFor({ state: "visible" });
   const titleAfterNew = await contentFrame.locator("#session-title").textContent();
   if (titleAfterNew.trim() !== "")
     throw new Error("A new conversation should have an empty title: " + titleAfterNew);
+  // Draft: delete / rename have nothing to act on yet.
+  if (!(await contentFrame.locator("#delete-session").evaluate((el) => el.disabled)))
+    throw new Error("Delete should be disabled on a conversation without messages");
   await contentFrame.locator("#session-title").click();
   await contentFrame.locator("#sessions-dialog").waitFor({ state: "visible" });
   await iframe.screenshot({ path: screenshotPath("evir-sessions") });
   await contentFrame.locator("#close-sessions").click();
+  // The first message creates the record (the provider call itself may fail; that is not under
+  // test). Ask mode: Agent would first raise the consent dialog, a native modal.
+  const modeBefore = await contentFrame.locator("#agent-mode").getAttribute("aria-pressed");
+  if (modeBefore === "true") await contentFrame.locator("#ask-mode").click();
+  await contentFrame.locator("#prompt").fill("hello from the conversation QA");
+  await contentFrame.locator("#prompt").press("Enter");
+  await contentFrame
+    .locator("#messages article")
+    .filter({ hasText: "hello from the conversation QA" })
+    .first()
+    .waitFor({ state: "visible", timeout: 10_000 });
+  await contentFrame.locator("#stop").waitFor({ state: "hidden", timeout: 20_000 });
+  if (modeBefore === "true") await contentFrame.locator("#agent-mode").click();
   await contentFrame.locator("#rename-session").click();
   await contentFrame.locator("#session-rename").fill("QA session");
   await contentFrame.locator("#session-rename").press("Enter");
@@ -188,8 +205,10 @@ try {
   await contentFrame.locator("#session-title").click();
   await contentFrame.locator("#sessions-dialog").waitFor({ state: "visible" });
   const rows = contentFrame.locator("#sessions-list .session-row");
-  if ((await rows.count()) !== 2)
-    throw new Error("Expected 2 conversations in history, got " + (await rows.count()));
+  if ((await rows.count()) !== 1)
+    throw new Error(
+      "Expected 1 conversation in history (the new one is a draft), got " + (await rows.count()),
+    );
   await rows.filter({ hasText: "QA session" }).click();
   await contentFrame.locator("#sessions-dialog").waitFor({ state: "hidden" });
   await contentFrame
