@@ -24,6 +24,12 @@
     "../../src/core/usage/types.ts",
     "../../src/vite-env.d.ts",
     "src/webview/**/*.tsx",
-    "src/webview/**/*.ts"
+    "src/webview/**/*.ts",
+    "../../src/core/tools/**/*.ts",
+    "../../src/core/security/**/*.ts",
+    "../../src/runtime/types.ts",
+    "../../src/runtime/vscode-storage-adapter.ts",
+    "../../src/core/orchestration/**/*.ts",
+    "../../src/runtime/workspace-storage-port.ts"
   ]
 }

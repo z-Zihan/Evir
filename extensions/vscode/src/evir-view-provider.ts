@@ -16,7 +16,7 @@ import type { ConversationMode, HostMessage, ProviderConfig, ProviderDraft } fro
 import { webviewMessageSchema } from "./types";
 import { displayReference, formatSelectionReference } from "./composer-reference";
 import { webviewHtml } from "./webview-html";
-import { WorkspaceTools } from "./workspace-tools";
+import { createSharedToolRuntime } from "./shared-tools";
 
 const CONSENT_KEY = "evir.agentConsent";
 
@@ -44,6 +44,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private readonly conversationStore: ConversationStore;
   private readonly providerClient = new ProviderClient();
   private readonly changes: ChangeTracker;
+  /** Tools + storage of the most recent agent run (diff / rollback read its snapshots). */
+  private lastSharedRuntime: ReturnType<typeof createSharedToolRuntime> | undefined;
   private readonly agentRunner: AgentRunner;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly approvals = new Map<string, (approved: boolean) => void>();
@@ -56,7 +58,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.providerStore = new ProviderStore(context);
     this.conversationStore = new ConversationStore(context);
     this.changes = new ChangeTracker(context);
-    this.agentRunner = new AgentRunner(this.providerClient, new WorkspaceTools(this.changes));
+    // Tools come from the shared Evir tool set per run (see createSharedToolRuntime), so the
+    // runner has no static WorkspaceTools here.
+    this.agentRunner = new AgentRunner(this.providerClient, { list: () => [] });
     this.disposables.push(
       vscode.workspace.onDidGrantWorkspaceTrust(() => void this.sendState()),
       vscode.workspace.onDidChangeWorkspaceFolders(() => void this.sendState()),
@@ -611,6 +615,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       await this.runTurn(input, mode, controller);
     } finally {
       await release();
+      // release() cleared the controller, so this state carries running=false (the settled
+      // state pushed inside runTurn still saw the controller and reported running=true).
+      await this.sendState();
     }
   }
 
@@ -672,6 +679,16 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         ...(runSessionId ? { sessionId: runSessionId } : {}),
       });
     try {
+      // The desktop's tool set, running on the VS Code workspace (shared read/write/patch/
+      // search/git/snapshot tools + command risk classifier). One runtime per run.
+      const runPermission =
+        this.conversationStore.get(runSessionId ?? "")?.permission ?? "ask-each";
+      const shared = createSharedToolRuntime({
+        permission: runPermission,
+        snapshotsRoot: this.context.globalStorageUri,
+        runId: `run-${assistantId}`,
+      });
+      this.lastSharedRuntime = shared;
       const result =
         mode === "agent"
           ? await this.agentRunner.run({
@@ -684,7 +701,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               signal: controller.signal,
               onDelta,
               requestApproval: (request) => this.requestApproval(request, controller.signal),
-              permission: this.conversationStore.get(runSessionId ?? "")?.permission ?? "ask-each",
+              permission: runPermission,
+              tools: shared.tools,
               maxSteps: this.readSettings().maxSteps,
               modelOptions: this.modelOptions(credentials.config),
               onEvent: (event) => {
@@ -823,6 +841,11 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const key = agentConsentKey(config);
     if (!key) return false;
     if (this.context.workspaceState.get<string>(CONSENT_KEY) === key) return true;
+    // Headless QA: the consent dialog is a native modal the harness cannot click.
+    if (process.env.EVIR_QA_AUTO_CONSENT === "1") {
+      await this.context.workspaceState.update(CONSENT_KEY, key);
+      return true;
+    }
     let host = config.baseUrl;
     try {
       host = new URL(config.baseUrl).host;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- **The extension now runs Evir's shared tool set** instead of its own copy. `read_file` / `write_file` / `apply_patch` / `search_files` / `run_command` / `git_status` / `git_diff` / snapshots are the same `LOCAL_FILE_TOOLS` + `ToolExecutor` the desktop ships, on a new `WorkspaceStoragePort` implemented for VS Code (`extensions/vscode/src/vscode-storage-adapter.ts`). That brings the desktop's command risk classifier (publishing / sudo / inline code → always asks), search rules, snapshot seal/restore semantics and path guards into the extension for free, and future desktop tool improvements land here automatically.
+- Fixed: the streaming row never cleared after a run (0.5.0 regression) and the composer stayed locked until the next state push.
+- Dev: `scripts/qa-shared-tools.mjs` drives a real VS Code run against a local mock model and asserts the shared `read_file` actually read the file.
+
 ## 0.7.1
 
 - No extension changes. This release exercises the new publish pipeline: the packaged `.vsix` is now attached to a GitHub Release (`vscode-v0.7.1`) alongside the Marketplace listing.
