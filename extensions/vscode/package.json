@@ -2,7 +2,7 @@
   "name": "evir",
   "displayName": "Evir — local-first AI agent (bring your own model)",
   "description": "A clean, local-first AI agent and assistant for VS Code. Ask about code or let Agent edit files and run commands in a trusted workspace — with any model: OpenAI, Anthropic, Gemini, OpenAI-compatible APIs or Ollama. Keys stay in SecretStorage; nothing goes through a middleman.",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "publisher": "zZihan",
   "license": "MIT",
   "repository": {

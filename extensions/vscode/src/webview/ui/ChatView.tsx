@@ -10,6 +10,7 @@ import type { HostMessage, PermissionLevel } from "../../types";
 import { openDialog } from "./Dialogs";
 import { post, type State } from "../main";
 import { Badge } from "@/components/ui/badge";
+import { Spinner } from "@/components/ui/spinner";
 import { Button, IconButton, SelectInline, SendButton, Textarea } from "./primitives";
 import {
   ActivityCards,
@@ -337,16 +338,25 @@ export function ChatView({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKey}
-            disabled={state.running}
-            rows={3}
+            rows={2}
             aria-label={state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk}
             placeholder={state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk}
-            className="field-sizing-fixed block min-h-16 resize-y border-0 bg-transparent px-3 pt-2.5 pb-1 shadow-none focus-visible:ring-0"
+            className="field-sizing-content block max-h-48 min-h-10 resize-none overflow-y-auto border-0 bg-transparent px-3 pt-3 pb-1 shadow-none focus-visible:ring-0"
           />
+          {state.running && (
+            <p
+              id="running-status"
+              className="flex items-center gap-1.5 px-3 pb-1.5 text-[11px] text-muted"
+            >
+              <Spinner className="size-3" />
+              <span className="font-medium text-foreground">{labels.running}</span>
+              <span>· {labels.runningHint}</span>
+            </p>
+          )}
           <p
             id="mode-warning"
             className={
-              (state.mode === "agent" ? "" : "hidden ") + "px-3 pb-1 text-[11px] text-muted"
+              (state.mode === "agent" ? "" : "hidden ") + "px-3 pb-1.5 text-[11px] text-muted"
             }
           >
             {disclosure || labels.agentDisclosure}
@@ -394,6 +404,7 @@ function Header({ state, labels, actions }: { state: State; labels: Strings; act
       <IconButton
         id="rename-session"
         label={labels.renameConversation}
+        disabled={!state.activeSessionId}
         onClick={() => renameActive(state, labels)}
       >
         <Pencil />
@@ -401,6 +412,8 @@ function Header({ state, labels, actions }: { state: State; labels: Strings; act
       <IconButton
         id="delete-session"
         label={labels.deleteConversation}
+        // An empty conversation has nothing to delete; it disappears on its own.
+        disabled={state.messages.length === 0 && !state.running}
         onClick={() =>
           state.activeSessionId && post({ type: "delete-session", id: state.activeSessionId })
         }

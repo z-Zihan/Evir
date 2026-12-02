@@ -7,6 +7,8 @@ import { Pencil, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import type { Strings } from "../../localization";
 import type { ProviderDraft, ProviderConfig } from "../../types";
 import { post, type State } from "../main";
@@ -555,65 +557,90 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
       onClose={() => dialog()?.close()}
       wide
     >
-      <form id="settings-form" className="grid gap-2.5 p-4" onSubmit={(e) => e.preventDefault()}>
-        <Field caption={labels.defaultMode} htmlFor="setting-default-mode">
-          <Select
-            id="setting-default-mode"
-            value={state.settings.defaultMode}
-            onChange={(e) => update("evir.defaultMode", e.target.value)}
-          >
-            <option value="ask">{labels.ask}</option>
-            <option value="agent">{labels.agent}</option>
-          </Select>
-        </Field>
-        <Field caption={labels.languageLabel} htmlFor="setting-language">
-          <Select
-            id="setting-language"
-            value={state.settings.language}
-            onChange={(e) => update("evir.language", e.target.value)}
-          >
-            <option value="auto">{labels.languageAuto}</option>
-            <option value="en">English</option>
-            <option value="zh">中文</option>
-          </Select>
-        </Field>
-        <Field caption={labels.sendKey} htmlFor="setting-send-key">
-          <Select
-            id="setting-send-key"
-            value={state.settings.sendKey}
-            onChange={(e) => update("evir.sendKey", e.target.value)}
-          >
-            <option value="mod+enter">{labels.sendKeyMod}</option>
-            <option value="enter">{labels.sendKeyEnter}</option>
-          </Select>
-        </Field>
-        <div className="grid grid-cols-2 gap-2.5">
-          <Field caption={labels.maxSteps} htmlFor="setting-max-steps">
-            <Input
-              id="setting-max-steps"
-              type="number"
-              min="1"
-              max="50"
-              step="1"
-              value={state.settings.maxSteps}
-              onChange={(e) => update("evir.agent.maxSteps", Number(e.target.value) || 10)}
-            />
-          </Field>
-          <label className="flex items-center gap-2 self-end pb-1 text-[12.5px]">
-            <Checkbox
-              id="setting-show-activity"
-              aria-label={labels.showActivity}
-              checked={state.settings.showActivity}
-              onCheckedChange={(checked) => update("evir.agent.showActivity", Boolean(checked))}
-            />
-            {labels.showActivity}
-          </label>
-        </div>
-        <section className="mt-1 border-t border-border pt-3">
-          <h2 className="mb-2 text-[11px] font-semibold tracking-wide text-muted uppercase">
-            {labels.feedback}
-          </h2>
-          <div className="grid gap-1.5">
+      <Tabs defaultValue="conversation" className="gap-0">
+        <TabsList className="w-full justify-start rounded-none border-b border-border bg-transparent p-0 px-4">
+          <TabsTab value="conversation" className="pt-3">
+            {labels.settingsTabConversation}
+          </TabsTab>
+          <TabsTab value="feedback" className="pt-3">
+            {labels.settingsTabFeedback}
+          </TabsTab>
+          <TabsTab value="about" className="pt-3">
+            {labels.settingsTabAbout}
+          </TabsTab>
+        </TabsList>
+
+        <TabsPanel value="conversation">
+          <form id="settings-form" className="grid gap-3 p-4" onSubmit={(e) => e.preventDefault()}>
+            <Field caption={labels.defaultMode} htmlFor="setting-default-mode">
+              <Select
+                id="setting-default-mode"
+                value={state.settings.defaultMode}
+                onChange={(e) => update("evir.defaultMode", e.target.value)}
+              >
+                <option value="ask">{labels.ask}</option>
+                <option value="agent">{labels.agent}</option>
+              </Select>
+            </Field>
+            <Field caption={labels.languageLabel} htmlFor="setting-language">
+              <Select
+                id="setting-language"
+                value={state.settings.language}
+                onChange={(e) => update("evir.language", e.target.value)}
+              >
+                <option value="auto">{labels.languageAuto}</option>
+                <option value="en">English</option>
+                <option value="zh">中文</option>
+              </Select>
+            </Field>
+            <Field caption={labels.sendKey} htmlFor="setting-send-key">
+              <Select
+                id="setting-send-key"
+                value={state.settings.sendKey}
+                onChange={(e) => update("evir.sendKey", e.target.value)}
+              >
+                <option value="mod+enter">{labels.sendKeyMod}</option>
+                <option value="enter">{labels.sendKeyEnter}</option>
+              </Select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field caption={labels.maxSteps} htmlFor="setting-max-steps">
+                <Input
+                  id="setting-max-steps"
+                  type="number"
+                  min="1"
+                  max="50"
+                  step="1"
+                  value={state.settings.maxSteps}
+                  onChange={(e) => update("evir.agent.maxSteps", Number(e.target.value) || 10)}
+                />
+              </Field>
+              <label className="flex items-center gap-2 self-end pb-1 text-[12.5px]">
+                <Checkbox
+                  id="setting-show-activity"
+                  aria-label={labels.showActivity}
+                  checked={state.settings.showActivity}
+                  onCheckedChange={(checked) => update("evir.agent.showActivity", Boolean(checked))}
+                />
+                {labels.showActivity}
+              </label>
+            </div>
+            <div className="flex justify-end">
+              <Button
+                id="settings-done"
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => dialog()?.close()}
+              >
+                {labels.done}
+              </Button>
+            </div>
+          </form>
+        </TabsPanel>
+
+        <TabsPanel value="feedback">
+          <div className="grid gap-1.5 p-4">
             <Input
               id="fb-title"
               type="text"
@@ -628,7 +655,7 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
               placeholder={labels.feedbackBodyPlaceholder}
               value={fbBody}
               onChange={(e) => setFbBody(e.target.value)}
-              className="field-sizing-fixed min-h-20 resize-y"
+              className="field-sizing-content min-h-20 resize-none"
             />
             <label className="flex items-center gap-2 text-[12.5px]">
               <Checkbox
@@ -695,19 +722,55 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
               {labels.feedbackTokenHint}
             </p>
           </div>
-        </section>
-        <div className="flex justify-end">
-          <Button
-            id="settings-done"
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={() => dialog()?.close()}
-          >
-            {labels.done}
-          </Button>
-        </div>
-      </form>
+        </TabsPanel>
+
+        <TabsPanel value="about">
+          <dl id="about-panel" className="grid gap-3 p-4 text-[12.5px]">
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted">{labels.aboutVersion}</dt>
+              <dd>
+                <Badge variant="secondary">Evir {state.version}</Badge>
+              </dd>
+            </div>
+            <Separator />
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted">{labels.aboutMarketplace}</dt>
+              <dd>
+                <a
+                  href="https://marketplace.visualstudio.com/items?itemName=zZihan.evir"
+                  className="text-accent underline-offset-2 hover:underline"
+                >
+                  zZihan.evir
+                </a>
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted">{labels.aboutRepo}</dt>
+              <dd>
+                <a
+                  href="https://github.com/z-Zihan/Evir"
+                  className="text-accent underline-offset-2 hover:underline"
+                >
+                  z-Zihan/Evir
+                </a>
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted">{labels.aboutDesktop}</dt>
+              <dd>
+                <a
+                  href="https://github.com/z-Zihan/Evir/releases"
+                  className="text-accent underline-offset-2 hover:underline"
+                >
+                  {labels.aboutDesktop}
+                </a>
+              </dd>
+            </div>
+            <Separator />
+            <p className="text-[11.5px] leading-relaxed text-muted">{labels.aboutBody}</p>
+          </dl>
+        </TabsPanel>
+      </Tabs>
     </DialogShell>
   );
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.1
+
+Fixes from 子涵's first real session (七条反馈):
+
+- **Agent did nothing on GLM models.** GLM's OpenAI-compatible endpoint emits tool calls as text — `<tool_call>list_dir
+{"path":"."}</tool_call>` — instead of `tool_calls`, so the extension showed raw tags and never ran the tool. The shared chat adapter now scans the text stream and turns those into real tool calls (chunk-boundary safe, unclosed/malformed calls are shown as text and never executed). `tool_choice: "auto"` is sent alongside `tools`. Desktop benefits too.
+- **Running state is visible.** A `⟳ Running · Evir is working. Stop to interrupt.` line sits above the composer while a run is active (the Stop button alone was not obvious).
+- **Tool calls render as cards** (`done · read_file`) instead of leaking as text — a consequence of the first fix.
+- **Empty conversations are no longer a thing.** "New conversation" is a draft: nothing is saved until the first message, so the history list stops filling with blank entries. Delete / rename are disabled on a draft. Leftover empty entries from older builds are cleaned up on load. Mode and permission picked on a draft are kept and applied to the first message.
+- **Composer is not resizable** (VS Code gave the textarea a drag handle); it grows with content up to 10 lines and keeps the editor's spacing.
+- **Settings has tabs**: Conversation (the former options), Feedback, About (version, Marketplace, repository, desktop app).
+- Tightened spacing in the composer (warning line, toolbar, send area).
+
 ## 0.8.0
 
 - **The extension now runs Evir's shared tool set** instead of its own copy. `read_file` / `write_file` / `apply_patch` / `search_files` / `run_command` / `git_status` / `git_diff` / snapshots are the same `LOCAL_FILE_TOOLS` + `ToolExecutor` the desktop ships, on a new `WorkspaceStoragePort` implemented for VS Code (`extensions/vscode/src/vscode-storage-adapter.ts`). That brings the desktop's command risk classifier (publishing / sudo / inline code → always asks), search rules, snapshot seal/restore semantics and path guards into the extension for free, and future desktop tool improvements land here automatically.

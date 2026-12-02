@@ -179,6 +179,69 @@ describe("OpenAIChatCompletionsAdapter", () => {
     });
   });
 
+  it("turns GLM-style <tool_call> text into structured tool calls and never shows the tags", async () => {
+    const part = (content: string) =>
+      `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          sseResponse([
+            part("好的，我来看一下。\n<tool_"),
+            part('call>list_dir\n{"path":"."}\n</tool_call>'),
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            "data: [DONE]\n\n",
+          ]),
+        ),
+      ),
+    );
+
+    const events = await collect(new OpenAIChatCompletionsAdapter({ apiKey: "k" }));
+    const text = events
+      .filter((event) => event.type === "text-delta")
+      .map((event) => (event as { text: string }).text)
+      .join("");
+    expect(text).toBe("好的，我来看一下。\n");
+    expect(events.filter((event) => event.type === "tool-call-start")).toEqual([
+      { type: "tool-call-start", toolCallId: "text-call-0", toolName: "list_dir" },
+    ]);
+    expect(events.filter((event) => event.type === "tool-call-arguments-delta")).toEqual([
+      {
+        type: "tool-call-arguments-delta",
+        toolCallId: "text-call-0",
+        argumentsDelta: '{"path":"."}',
+      },
+    ]);
+    expect(events.filter((event) => event.type === "tool-call-end")).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe("response-complete");
+  });
+
+  it("sends tool_choice:auto alongside tools (some compatible endpoints need it explicit)", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        sseResponse([
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const adapter = new OpenAIChatCompletionsAdapter({ apiKey: "k" });
+    const tools = [
+      {
+        type: "function",
+        function: { name: "read_file", description: "d", parameters: { type: "object" } },
+      },
+    ];
+    for await (const event of adapter.stream({ modelId: "m", messages: [], tools })) {
+      void event; // drain
+    }
+    const init = (fetchMock.mock.calls[0] as unknown[])[1] as { body: string };
+    const sent = JSON.parse(init.body) as Record<string, unknown>;
+    expect(sent.tool_choice).toBe("auto");
+    expect(sent.tools).toEqual(tools);
+  });
+
   it("keeps one tool call id while streaming argument fragments", async () => {
     vi.stubGlobal(
       "fetch",

@@ -139,26 +139,78 @@ try {
   await content
     .locator('#agent-mode[aria-pressed="true"]')
     .waitFor({ state: "attached", timeout: 5000 });
+  // The mock model answers within milliseconds, so poll the DOM at a high rate instead of
+  // waiting for the banner: record whether the running banner / tool card ever showed up.
+  await content.locator("body").evaluate(() => {
+    const win = window;
+    win.__evirSeen ??= new Set();
+    const observe = () => {
+      for (const id of ["running-status", "stop"])
+        if (document.getElementById(id) && !document.getElementById(id)?.hidden)
+          win.__evirSeen.add(id);
+      const activity = document.getElementById("activity");
+      if (activity && /read_file/.test(activity.textContent ?? "")) win.__evirSeen.add("tool-card");
+    };
+    new MutationObserver(observe).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+    });
+    observe();
+  });
   await content.locator("#prompt").fill("What does src/marker.ts export?");
   await content.locator("#prompt").press("Enter");
-  // Wait for the run to finish: send visible again and the final answer in the transcript.
   await iframe
     .screenshot({ path: path.join(extensionPath, "artifacts", "qa-shared-tools.png") })
     .catch(() => undefined);
   await content.locator("#stop").waitFor({ state: "hidden", timeout: 30_000 });
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline && !seen.toolResultSeen)
-    await new Promise((r) => setTimeout(r, 200));
-  await page.waitForTimeout(500);
+  await content.locator("#running-status").waitFor({ state: "hidden", timeout: 5_000 });
+  const seenUi = await content.locator("body").evaluate(() => [...(window.__evirSeen ?? [])]);
+  // Read the transcript now: the later steps (settings, new conversation) change the view.
   const transcript = await content.locator("#messages").evaluate((root) => root.textContent ?? "");
   const toolCard = await content
     .locator("#activity")
     .evaluate((root) => root.textContent ?? "")
     .catch(() => "");
+  // The composer must not be user-resizable (VS Code gives webview textareas a drag handle by default).
+  const textareaResize = await content
+    .locator("#prompt")
+    .evaluate((el) => getComputedStyle(el).resize);
+  // Settings: three tabs, About shows the version; the dialog keeps its ids.
+  await content.locator("#settings").click();
+  await content.locator("#settings-dialog").waitFor({ state: "visible" });
+  const tabs = await content
+    .locator("#settings-dialog [role=tab]")
+    .evaluateAll((els) => els.map((e) => e.textContent?.trim()));
+  await content.locator("#settings-dialog [role=tab]").nth(2).click();
+  const aboutVersion = await content.locator("#about-panel").evaluate((el) => el.textContent ?? "");
+  await content.locator("#close-settings").click();
+  // Deleting a conversation that has no messages is disabled.
+  await content.locator("#new-session").click();
+  await content
+    .locator("#messages article")
+    .first()
+    .waitFor({ state: "detached", timeout: 5_000 })
+    .catch(() => undefined);
+  const deleteDisabledOnEmpty = await content
+    .locator("#delete-session")
+    .evaluate((el) => el.disabled);
+
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline && !seen.toolResultSeen)
+    await new Promise((r) => setTimeout(r, 200));
+  await page.waitForTimeout(500);
   const result = {
     toolResultReachedModel: seen.toolResultSeen,
     readToolCard: /read_file/.test(toolCard),
     finalAnswer: /7f3a9c/.test(transcript),
+    runningBannerShown: seenUi.includes("running-status"),
+    stopShownWhileRunning: seenUi.includes("stop"),
+    toolCardShown: seenUi.includes("tool-card"),
+    textareaNotResizable: textareaResize === "none",
+    settingsTabs: tabs.length === 3 ? true : tabs,
+    aboutShowsVersion: /\d+\.\d+\.\d+/.test(aboutVersion),
+    deleteDisabledOnEmpty,
     requests: seen.requests.length,
   };
   console.log(JSON.stringify(result));

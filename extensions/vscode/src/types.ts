@@ -144,6 +144,8 @@ export type HostMessage =
       activeTitle: string;
       permission: PermissionLevel;
       running: boolean;
+      /** Extension version (About tab). */
+      version: string;
       workspaceName?: string;
       workspaceTrusted: boolean;
       workspaceLocal: boolean;
