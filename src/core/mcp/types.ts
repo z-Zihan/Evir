@@ -13,12 +13,16 @@ export interface StdioMcpServer extends McpServerBase {
   args: string[];
   cwd?: string | undefined;
   envSecretRefs: Record<string, string>;
+  /** Plain environment variables (hosts without a keychain; merged after the secret refs). */
+  env?: Record<string, string>;
 }
 
 export interface HttpMcpServer extends McpServerBase {
   transport: "streamable-http";
   url: string;
   headerSecretRefs: Record<string, string>;
+  /** Static extra headers (the VS Code extension has no keychain; hosts that do use secret refs). */
+  headers?: Record<string, string>;
 }
 
 export type McpServerConfig = StdioMcpServer | HttpMcpServer;

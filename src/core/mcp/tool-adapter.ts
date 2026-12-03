@@ -27,7 +27,7 @@ function renderMcpResult(
     : `${output.slice(0, MAX_TOOL_OUTPUT_LENGTH)}\n[output truncated]`;
 }
 
-function createDefinition(
+export function createDefinition(
   server: McpServerConfig,
   tool: McpTool,
   client: McpClient,

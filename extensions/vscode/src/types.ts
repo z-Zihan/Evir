@@ -40,7 +40,7 @@ declare global {
 
 export type PermissionLevel = "ask-each" | "auto-write" | "read-only";
 
-export type ConversationMode = "ask" | "agent";
+export type ConversationMode = "ask" | "plan" | "agent";
 
 export interface ConversationMessage {
   id: string;
@@ -76,7 +76,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("send"),
     text: z.string().trim().min(1).max(100_000),
-    mode: z.enum(["ask", "agent"]),
+    mode: z.enum(["ask", "plan", "agent"]),
   }),
   z.object({ type: z.literal("stop") }),
   z.object({ type: z.literal("new-conversation") }),
@@ -94,6 +94,10 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
       "evir.sendKey",
       "evir.agent.maxSteps",
       "evir.agent.showActivity",
+      "evir.autoApprove.edits",
+      "evir.autoApprove.safeCommands",
+      "evir.autoApprove.allCommands",
+      "evir.rules",
     ]),
     value: z.union([z.string(), z.number(), z.boolean()]),
   }),
@@ -119,7 +123,27 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("attach") }),
   z.object({ type: z.literal("open-link"), url: z.string().url() }),
-  z.object({ type: z.literal("set-mode"), mode: z.enum(["ask", "agent"]) }),
+  z.object({ type: z.literal("set-mode"), mode: z.enum(["ask", "plan", "agent"]) }),
+  z.object({ type: z.literal("skill-toggle"), id: z.string(), enabled: z.boolean() }),
+  z.object({
+    type: z.literal("mcp-save"),
+    servers: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string().min(1),
+        transport: z.enum(["stdio", "streamable-http"]),
+        command: z.string().optional(),
+        args: z.array(z.string()).optional(),
+        cwd: z.string().optional(),
+        env: z.record(z.string(), z.string()).optional(),
+        url: z.string().optional(),
+        headers: z.record(z.string(), z.string()).optional(),
+        enabled: z.boolean(),
+      }),
+    ),
+  }),
+  z.object({ type: z.literal("mcp-connect"), id: z.string() }),
+  z.object({ type: z.literal("mcp-disconnect"), id: z.string() }),
 ]);
 
 export type WebviewMessage = z.infer<typeof webviewMessageSchema>;
@@ -155,8 +179,39 @@ export type HostMessage =
         sendKey: "mod+enter" | "enter";
         maxSteps: number;
         showActivity: boolean;
+        /** Mirrors evir.autoApprove.* (see auto-approve.ts). */
+        autoApprove: { edits: boolean; safeCommands: boolean; allCommands: boolean };
+        /** `evir.rules` (global standing instructions). */
+        rules: string;
         defaultMode: ConversationMode;
       };
+      /** MCP servers configured for the extension (see mcp-manager.ts) and their connection state. */
+      mcpServers: Array<{
+        id: string;
+        name: string;
+        transport: "stdio" | "streamable-http";
+        command?: string | undefined;
+        args?: string[] | undefined;
+        cwd?: string | undefined;
+        env?: Record<string, string> | undefined;
+        url?: string | undefined;
+        headers?: Record<string, string> | undefined;
+        enabled: boolean;
+      }>;
+      mcpStatus: Array<{
+        id: string;
+        state: string;
+        toolCount: number;
+        error?: string | undefined;
+      }>;
+      /** Available skills (builtin / project / user) and whether each is enabled. */
+      skills: Array<{
+        id: string;
+        name: string;
+        description: string;
+        source: string;
+        enabled: boolean;
+      }>;
       loadError?: string | undefined;
     }
   | { type: "insert-text"; text: string; attachment?: { label: string; text: string } | undefined }
