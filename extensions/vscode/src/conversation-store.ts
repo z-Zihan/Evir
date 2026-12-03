@@ -26,7 +26,7 @@ const messageSchema = z.object({
 export const sessionSchema = z.object({
   id: z.string(),
   title: z.string().max(120),
-  mode: z.enum(["ask", "agent"]).optional(),
+  mode: z.enum(["ask", "plan", "agent"]).optional(),
   permission: z.enum(["ask-each", "auto-write", "read-only"]).optional(),
   profileId: z.string().optional(),
   createdAt: z.number(),

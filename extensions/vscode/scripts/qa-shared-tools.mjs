@@ -182,7 +182,10 @@ try {
   const tabs = await content
     .locator("#settings-dialog [role=tab]")
     .evaluateAll((els) => els.map((e) => e.textContent?.trim()));
-  await content.locator("#settings-dialog [role=tab]").nth(2).click();
+  await content
+    .locator("#settings-dialog [role=tab]")
+    .filter({ hasText: /About|关于/ })
+    .click();
   const aboutVersion = await content.locator("#about-panel").evaluate((el) => el.textContent ?? "");
   await content.locator("#close-settings").click();
   // Deleting a conversation that has no messages is disabled.
@@ -208,7 +211,7 @@ try {
     stopShownWhileRunning: seenUi.includes("stop"),
     toolCardShown: seenUi.includes("tool-card"),
     textareaNotResizable: textareaResize === "none",
-    settingsTabs: tabs.length === 3 ? true : tabs,
+    settingsTabs: tabs.length >= 5 ? true : tabs,
     aboutShowsVersion: /\d+\.\d+\.\d+/.test(aboutVersion),
     deleteDisabledOnEmpty,
     requests: seen.requests.length,

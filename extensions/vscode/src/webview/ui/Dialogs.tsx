@@ -12,6 +12,8 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import type { Strings } from "../../localization";
 import type { ProviderDraft, ProviderConfig } from "../../types";
 import { post, type State } from "../main";
+import { McpSettings } from "./McpSettings";
+import { SkillsSettings } from "./SkillsSettings";
 import { Button, Checkbox, Field, Input, Select, Textarea, TwoStepDelete } from "./primitives";
 
 const PROTOCOLS: Array<{ id: ProviderConfig["protocolId"]; label: string }> = [
@@ -547,6 +549,13 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
 
   const update = (key: string, value: string | number | boolean) =>
     post({ type: "update-setting", key: key as never, value });
+  // A state may arrive without the newer settings fields (older host, partial push); never let
+  // that blank the whole panel.
+  const autoApprove = state.settings.autoApprove ?? {
+    edits: false,
+    safeCommands: false,
+    allCommands: false,
+  };
 
   return (
     <DialogShell
@@ -558,14 +567,20 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
       wide
     >
       <Tabs defaultValue="conversation" className="gap-0">
-        <TabsList className="w-full justify-start rounded-none border-b border-border bg-transparent p-0 px-4">
-          <TabsTab value="conversation" className="pt-3">
+        <TabsList className="w-full justify-start overflow-x-auto rounded-none border-b border-border bg-transparent p-0 px-4">
+          <TabsTab value="conversation" className="shrink-0 whitespace-nowrap pt-3">
             {labels.settingsTabConversation}
           </TabsTab>
-          <TabsTab value="feedback" className="pt-3">
+          <TabsTab value="skills" className="shrink-0 whitespace-nowrap pt-3">
+            {labels.settingsTabSkills}
+          </TabsTab>
+          <TabsTab value="mcp" className="shrink-0 whitespace-nowrap pt-3">
+            {labels.settingsTabMcp}
+          </TabsTab>
+          <TabsTab value="feedback" className="shrink-0 whitespace-nowrap pt-3">
             {labels.settingsTabFeedback}
           </TabsTab>
-          <TabsTab value="about" className="pt-3">
+          <TabsTab value="about" className="shrink-0 whitespace-nowrap pt-3">
             {labels.settingsTabAbout}
           </TabsTab>
         </TabsList>
@@ -625,6 +640,76 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
                 {labels.showActivity}
               </label>
             </div>
+            <Field caption={labels.rulesLabel} htmlFor="setting-rules">
+              <Textarea
+                id="setting-rules"
+                rows={4}
+                placeholder={labels.rulesPlaceholder}
+                defaultValue={state.settings.rules ?? ""}
+                onBlur={(e) => update("evir.rules", e.target.value)}
+                className="field-sizing-content min-h-20 resize-none font-mono text-[11.5px]"
+              />
+            </Field>
+            <section className="mt-1 border-t border-border pt-3">
+              <h2 className="mb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                {labels.autoApproveTitle}
+              </h2>
+
+              <p className="mb-2 text-[11px] text-muted">{labels.autoApproveHint}</p>
+              <div className="grid gap-2">
+                <label className="flex items-start gap-2 text-[12.5px]">
+                  <Checkbox
+                    id="setting-auto-approve-edits"
+                    className="mt-0.5"
+                    aria-label={labels.autoApproveEdits}
+                    checked={autoApprove.edits}
+                    onCheckedChange={(checked) =>
+                      update("evir.autoApprove.edits", Boolean(checked))
+                    }
+                  />
+                  <span>
+                    {labels.autoApproveEdits}
+                    <span className="block text-[11px] text-muted">
+                      {labels.autoApproveEditsHint}
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-[12.5px]">
+                  <Checkbox
+                    id="setting-auto-approve-safe"
+                    className="mt-0.5"
+                    aria-label={labels.autoApproveSafe}
+                    checked={autoApprove.safeCommands}
+                    onCheckedChange={(checked) =>
+                      update("evir.autoApprove.safeCommands", Boolean(checked))
+                    }
+                  />
+                  <span>
+                    {labels.autoApproveSafe}
+                    <span className="block text-[11px] text-muted">
+                      {labels.autoApproveSafeHint}
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-[12.5px]">
+                  <Checkbox
+                    id="setting-auto-approve-all"
+                    className="mt-0.5"
+                    aria-label={labels.autoApproveAll}
+                    checked={autoApprove.allCommands}
+                    onCheckedChange={(checked) =>
+                      update("evir.autoApprove.allCommands", Boolean(checked))
+                    }
+                  />
+                  <span>
+                    {labels.autoApproveAll}
+                    <span className="block text-[11px] text-muted">
+                      {labels.autoApproveAllHint}
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </section>
             <div className="flex justify-end">
               <Button
                 id="settings-done"
@@ -637,6 +722,14 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
               </Button>
             </div>
           </form>
+        </TabsPanel>
+
+        <TabsPanel value="skills">
+          <SkillsSettings state={state} labels={labels} />
+        </TabsPanel>
+
+        <TabsPanel value="mcp">
+          <McpSettings state={state} labels={labels} />
         </TabsPanel>
 
         <TabsPanel value="feedback">

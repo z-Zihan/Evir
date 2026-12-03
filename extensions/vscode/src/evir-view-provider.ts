@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { AgentRunner, type AgentResult, type ApprovalRequest } from "./agent-runner";
 import { ChangeTracker } from "./change-tracker";
@@ -17,6 +18,10 @@ import { webviewMessageSchema } from "./types";
 import { displayReference, formatSelectionReference } from "./composer-reference";
 import { webviewHtml } from "./webview-html";
 import { createSharedToolRuntime } from "./shared-tools";
+import { parseAutoApprove, type AutoApprovePolicy } from "./auto-approve";
+import { loadRules } from "./rules";
+import { McpManager, type McpServerEntry } from "./mcp-manager";
+import { SkillStore } from "./skills";
 
 const CONSENT_KEY = "evir.agentConsent";
 
@@ -44,6 +49,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private readonly conversationStore: ConversationStore;
   private readonly providerClient = new ProviderClient();
   private readonly changes: ChangeTracker;
+  private readonly mcp: McpManager;
+  private readonly skills: SkillStore;
   /** Tools + storage of the most recent agent run (diff / rollback read its snapshots). */
   private lastSharedRuntime: ReturnType<typeof createSharedToolRuntime> | undefined;
   private readonly agentRunner: AgentRunner;
@@ -58,6 +65,30 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.providerStore = new ProviderStore(context);
     this.conversationStore = new ConversationStore(context);
     this.changes = new ChangeTracker(context);
+    this.mcp = new McpManager(context);
+    this.mcp.onChange(() => void this.sendState());
+    this.skills = new SkillStore(
+      context,
+      path.join(context.extensionPath, "dist", "skills", "builtin"),
+    );
+    this.skills.onChange(() => void this.sendState());
+    void this.skills.reload();
+    this.disposables.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(
+        () => void this.skills.reload().then(() => this.sendState()),
+      ),
+    );
+    this.skills = new SkillStore(
+      context,
+      path.join(context.extensionPath, "dist", "skills", "builtin"),
+    );
+    this.skills.onChange(() => void this.sendState());
+    void this.skills.reload();
+    this.disposables.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(
+        () => void this.skills.reload().then(() => this.sendState()),
+      ),
+    );
     // Tools come from the shared Evir tool set per run (see createSharedToolRuntime), so the
     // runner has no static WorkspaceTools here.
     this.agentRunner = new AgentRunner(this.providerClient, { list: () => [] });
@@ -68,6 +99,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         if (event.affectsConfiguration("evir.language")) this.relocalize();
         if (
           event.affectsConfiguration("evir.defaultMode") ||
+          event.affectsConfiguration("evir.autoApprove") ||
+          event.affectsConfiguration("evir.rules") ||
           event.affectsConfiguration("evir.sendKey") ||
           event.affectsConfiguration("evir.agent")
         ) {
@@ -483,6 +516,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   dispose(): void {
     this.stop();
+    void this.mcp.dispose();
     this.panel?.dispose();
     for (const disposable of this.disposables) disposable.dispose();
   }
@@ -571,6 +605,18 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         await this.conversationStore.setPermission(message.level);
         await this.sendState();
       }
+      if (message.type === "skill-toggle") {
+        await this.skills.setEnabled(message.id, message.enabled);
+      }
+      if (message.type === "mcp-save") {
+        await this.mcp.save(message.servers as McpServerEntry[]);
+      }
+      if (message.type === "mcp-connect") {
+        await this.mcp.activate(message.id);
+      }
+      if (message.type === "mcp-disconnect") {
+        await this.mcp.disconnect(message.id);
+      }
       if (message.type === "set-mode") {
         await this.conversationStore.setMode(message.mode);
         await this.sendState();
@@ -637,7 +683,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       await this.openConfiguration();
       return;
     }
-    if (mode === "agent" && !this.agentAvailable(credentials.config)) {
+    if ((mode === "agent" || mode === "plan") && !this.agentAvailable(credentials.config)) {
       if (!this.agentEligible(credentials.config)) {
         await this.notice("warning", text.noWorkspace);
         return;
@@ -695,8 +741,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         runId: `run-${assistantId}`,
       });
       this.lastSharedRuntime = shared;
+      if (mode === "agent") {
+        // MCP servers start lazily on the first Agent run that can use tools.
+        await this.mcp.activateAll();
+      }
       const result =
-        mode === "agent"
+        mode !== "ask"
           ? await this.agentRunner.run({
               config: credentials.config,
               apiKey: credentials.apiKey,
@@ -704,11 +754,17 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               workspaceNames: (vscode.workspace.workspaceFolders ?? []).map(
                 (folder) => folder.name,
               ),
+              mode,
+              autoApprove: this.readSettings().autoApprove,
+              rules: await loadRules(),
+              ...(SkillStore.instruction(await this.skills.route(input))
+                ? { skills: SkillStore.instruction(await this.skills.route(input)) }
+                : {}),
               signal: controller.signal,
               onDelta,
               requestApproval: (request) => this.requestApproval(request, controller.signal),
               permission: runPermission,
-              tools: shared.tools,
+              tools: [...shared.tools, ...this.mcp.tools()],
               maxSteps: this.readSettings().maxSteps,
               modelOptions: this.modelOptions(credentials.config),
               onEvent: (event) => {
@@ -908,6 +964,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     maxSteps: number;
     showActivity: boolean;
     defaultMode: ConversationMode;
+    autoApprove: AutoApprovePolicy;
+    rules: string;
   } {
     const c = vscode.workspace.getConfiguration("evir");
     const language = c.get<string>("language", "auto");
@@ -918,7 +976,13 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       sendKey: sendKey === "mod+enter" ? "mod+enter" : "enter",
       maxSteps: Math.min(50, Math.max(1, Number(c.get<number>("agent.maxSteps", 10)) || 10)),
       showActivity: c.get<boolean>("agent.showActivity", true),
-      defaultMode: mode === "ask" ? "ask" : "agent",
+      rules: c.get<string>("rules", ""),
+      autoApprove: parseAutoApprove({
+        edits: c.get<boolean>("autoApprove.edits", false),
+        safeCommands: c.get<boolean>("autoApprove.safeCommands", false),
+        allCommands: c.get<boolean>("autoApprove.allCommands", false),
+      }),
+      defaultMode: mode === "ask" || mode === "plan" ? mode : "agent",
     };
   }
 
@@ -968,6 +1032,26 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.conversationStore.pendingPermission() ??
         "ask-each",
       settings: this.readSettings(),
+      skills: (await this.skills.list()).map((s) => ({
+        id: s.manifest.id,
+        name: s.manifest.name,
+        description: s.manifest.description,
+        source: s.source,
+        enabled: s.enabled,
+      })),
+      mcpServers: this.mcp.list().map((s) => ({
+        id: s.id,
+        name: s.name,
+        transport: s.transport,
+        command: s.command,
+        args: s.args,
+        cwd: s.cwd,
+        env: s.env,
+        url: s.url,
+        headers: s.headers,
+        enabled: s.enabled,
+      })),
+      mcpStatus: this.mcp.status(),
       ...(this.providerStore.getLoadError()
         ? { loadError: this.providerStore.getLoadError() }
         : {}),

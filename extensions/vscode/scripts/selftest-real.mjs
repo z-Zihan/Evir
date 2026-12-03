@@ -16,6 +16,13 @@
  * Every check prints PASS/FAIL; the exit code is non-zero on any FAIL.
  */
 import { _electron as electron } from "@playwright/test";
+
+// Never die silently: a closed VS Code window (someone closes the QA window) rejects every pending
+// Playwright call at once; write that down instead of exiting without a line.
+process.on("unhandledRejection", (error) => {
+  console.error(`FATAL unhandledRejection: ${String(error).slice(0, 400)}`);
+  process.exit(3);
+});
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -421,8 +428,11 @@ try {
   const tabs = await content
     .locator("#settings-dialog [role=tab]")
     .evaluateAll((els) => els.map((e) => e.textContent?.trim()));
-  check("settings has three tabs", tabs.length === 3, tabs.join(" / "));
-  await content.locator("#settings-dialog [role=tab]").nth(2).click();
+  check("settings has five tabs", tabs.length === 5, tabs.join(" / "));
+  await content
+    .locator("#settings-dialog [role=tab]")
+    .filter({ hasText: /About|关于/ })
+    .click();
   const about = await content.locator("#about-panel").evaluate((el) => el.textContent ?? "");
   check("About shows the version", /\d+\.\d+\.\d+/.test(about), about.slice(0, 60));
   await content.locator("#close-settings").click();

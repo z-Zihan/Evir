@@ -293,7 +293,14 @@ try {
       configured: true,
       hasApiKey: true,
       messages,
-      settings: { language: "en", sendKey: "enter", maxSteps: 6, showActivity: true },
+      settings: {
+        language: "en",
+        sendKey: "enter",
+        maxSteps: 6,
+        showActivity: true,
+        autoApprove: { edits: false, safeCommands: false, allCommands: false },
+        rules: "",
+      },
     });
   });
   const pinned = await contentFrame.locator("html").evaluate(() => {

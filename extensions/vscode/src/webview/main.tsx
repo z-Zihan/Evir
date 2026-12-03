@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import type { Strings } from "../localization";
-import type { HostMessage, PermissionLevel, WebviewMessage } from "../types";
+import type { ConversationMode, HostMessage, PermissionLevel, WebviewMessage } from "../types";
 import { ChatView } from "./ui/ChatView";
 import { ProviderDialog, SessionsDialog, SettingsDialog, openDialog } from "./ui/Dialogs";
 
@@ -40,6 +40,9 @@ const initialState: State = {
   hasApiKey: false,
   version: "",
   messages: [],
+  mcpServers: [],
+  mcpStatus: [],
+  skills: [],
   sessions: [],
   activeTitle: "",
   permission: "ask-each",
@@ -48,6 +51,8 @@ const initialState: State = {
     sendKey: "enter",
     maxSteps: 10,
     showActivity: true,
+    autoApprove: { edits: false, safeCommands: false, allCommands: false },
+    rules: "",
     defaultMode: "agent",
   },
   running: false,
@@ -82,10 +87,10 @@ function App() {
   }, []);
 
   const send = useCallback(
-    (text: string, mode: "ask" | "agent") => post({ type: "send", text, mode }),
+    (text: string, mode: ConversationMode) => post({ type: "send", text, mode }),
     [],
   );
-  const setMode = useCallback((mode: "ask" | "agent") => post({ type: "set-mode", mode }), []);
+  const setMode = useCallback((mode: ConversationMode) => post({ type: "set-mode", mode }), []);
   const setPermission = useCallback(
     (level: PermissionLevel) => post({ type: "set-permission", level }),
     [],
