@@ -44,8 +44,8 @@ importers:
         specifier: ^4.4.7
         version: 4.4.7
       i18next:
-        specifier: ^25.0.0
-        version: 25.10.10(typescript@5.9.3)
+        specifier: ^27.2.11
+        version: 27.2.11(typescript@5.9.3)
       katex:
         specifier: ^0.18.4
         version: 0.18.4
@@ -71,8 +71,8 @@ importers:
         specifier: 6.2.3
         version: 6.2.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       react-i18next:
-        specifier: ^16.0.0
-        version: 16.6.6(i18next@25.10.10(typescript@5.9.3))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3)
+        specifier: ^18.0.3
+        version: 18.0.3(@types/react@19.2.18)(i18next@27.2.11(typescript@5.9.3))(react@19.2.8)(typescript@5.9.3)
       react-markdown:
         specifier: ^10.1.0
         version: 10.1.0(@types/react@19.2.18)(react@19.2.8)
@@ -4769,10 +4769,10 @@ packages:
       }
     engines: { node: ">=18" }
 
-  html-parse-stringify@3.1.0:
+  html-parse-stringify@4.0.1:
     resolution:
       {
-        integrity: sha512-E0oAXcELOtsXe+BmpJ2EZyedbldPpriV5vICzEuo6xjC/D1lDukOI7KrpfQGF2Qc4wWEy0nk3bFORS2K5ZAhFQ==,
+        integrity: sha512-0zHsZJrK7S3K2aucXWL6ycoYJ/iNtIcFHC/nYQgFklPtrv5LpJctIiSCroWZWeuoXvuyFdzp6KzjJQ+OT5MfFw==,
       }
 
   html-url-attributes@3.0.1:
@@ -4807,13 +4807,14 @@ packages:
       }
     engines: { node: ">= 14" }
 
-  i18next@25.10.10:
+  i18next@27.2.11:
     resolution:
       {
-        integrity: sha512-cqUW2Z3EkRx7NqSyywjkgCLK7KLCL6IFVFcONG7nVYIJ3ekZ1/N5jUsihHV6Bq37NfhgtczxJcxduELtjTwkuQ==,
+        integrity: sha512-eVp93JFGHkDvTGnshSzDC+R3Vj1xx4F1Zj8q18CDbt9jeh/chIpKMTQ9Ho8oQTs0gJfJRkQtySk/eUVD2PsooQ==,
       }
+    engines: { node: ">=22" }
     peerDependencies:
-      typescript: ^5 || ^6
+      typescript: ^5 || ^6 || ^7
     peerDependenciesMeta:
       typescript:
         optional: true
@@ -6380,21 +6381,19 @@ packages:
       react: ">=16.4.0"
       react-dom: ">=16.4.0"
 
-  react-i18next@16.6.6:
+  react-i18next@18.0.3:
     resolution:
       {
-        integrity: sha512-ZgL2HUoW34UKUkOV7uSQFE1CDnRPD+tCR3ywSuWH7u2iapnz86U8Bi3Vrs620qNDzCf1F47NxglCEkchCTDOHw==,
+        integrity: sha512-S84rtVuaKuiRtoCOspbGEaDlFjka+KvK/A5YCOr4LQ41XF3iJOrJ5rqQTD/jJHFVUf6X1i4ZMN5PGGgpz8NN6g==,
       }
+    engines: { node: ">=22" }
     peerDependencies:
-      i18next: ">= 25.10.9"
-      react: ">= 16.8.0"
-      react-dom: "*"
-      react-native: "*"
-      typescript: ^5 || ^6
+      "@types/react": "*"
+      i18next: ">= 27.0.1"
+      react: ">= 18.0.0"
+      typescript: ^5 || ^6 || ^7
     peerDependenciesMeta:
-      react-dom:
-        optional: true
-      react-native:
+      "@types/react":
         optional: true
       typescript:
         optional: true
@@ -7782,13 +7781,6 @@ packages:
         optional: true
       jsdom:
         optional: true
-
-  void-elements@3.1.0:
-    resolution:
-      {
-        integrity: sha512-Dhxzh5HZuiHQhbvTW9AMetFfBHDMYpo23Uo9btPXgdYP+3T5S+p+jgNy7spra+veYhBP2dCSgxR/i2Y02h5/6w==,
-      }
-    engines: { node: ">=0.10.0" }
 
   w3c-xmlserializer@5.0.0:
     resolution:
@@ -10746,9 +10738,7 @@ snapshots:
     dependencies:
       whatwg-encoding: 3.1.1
 
-  html-parse-stringify@3.1.0:
-    dependencies:
-      void-elements: 3.1.0
+  html-parse-stringify@4.0.1: {}
 
   html-url-attributes@3.0.1: {}
 
@@ -10775,9 +10765,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  i18next@25.10.10(typescript@5.9.3):
-    dependencies:
-      "@babel/runtime": 7.29.7
+  i18next@27.2.11(typescript@5.9.3):
     optionalDependencies:
       typescript: 5.9.3
 
@@ -11850,15 +11838,13 @@ snapshots:
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
 
-  react-i18next@16.6.6(i18next@25.10.10(typescript@5.9.3))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@5.9.3):
+  react-i18next@18.0.3(@types/react@19.2.18)(i18next@27.2.11(typescript@5.9.3))(react@19.2.8)(typescript@5.9.3):
     dependencies:
-      "@babel/runtime": 7.29.7
-      html-parse-stringify: 3.1.0
-      i18next: 25.10.10(typescript@5.9.3)
+      html-parse-stringify: 4.0.1
+      i18next: 27.2.11(typescript@5.9.3)
       react: 19.2.8
-      use-sync-external-store: 1.6.0(react@19.2.8)
     optionalDependencies:
-      react-dom: 19.2.8(react@19.2.8)
+      "@types/react": 19.2.18
       typescript: 5.9.3
 
   react-is@17.0.2: {}
@@ -12896,8 +12882,6 @@ snapshots:
       - terser
       - tsx
       - yaml
-
-  void-elements@3.1.0: {}
 
   w3c-xmlserializer@5.0.0:
     dependencies:
