@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { PlanGraph, TaskBrief } from "../../../core/orchestration/types";
 import type { ProviderRecord } from "../../../core/storage/db";
 import { createToolRegistry } from "../../../core/tools/tool-registry-impl";
@@ -578,7 +578,9 @@ describe("goal done-when verification", () => {
     const runtime = runtimeWithCommand(false);
     // The criterion fails until the repair work runs, then passes.
     (
-      runtime.toolExecutor as unknown as { execute: ReturnType<typeof vi.fn> }
+      runtime.toolExecutor as unknown as {
+        execute: Mock<() => Promise<{ success: boolean; output: string }>>;
+      }
     ).execute.mockImplementation(() =>
       Promise.resolve({ success: repaired, output: repaired ? "" : "type errors" }),
     );

@@ -326,7 +326,7 @@
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.7.3",
     "typescript": "^5.8.0",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   },
   "icon": "media/evir.png",
   "galleryBanner": {
