@@ -53,6 +53,7 @@
     "onCommand:evir.history",
     "onCommand:evir.renameConversation",
     "onCommand:evir.deleteConversation",
+    "onCommand:evir.exportConversation",
     "onCommand:evir.focus",
     "onCommand:evir.addSelectionToChat",
     "onCommand:evir.addFileToChat"
@@ -142,6 +143,11 @@
         "command": "evir.deleteConversation",
         "title": "Evir: Delete Conversation",
         "icon": "$(trash)"
+      },
+      {
+        "command": "evir.exportConversation",
+        "title": "Evir: Export Conversation as Markdown",
+        "icon": "$(export)"
       },
       {
         "command": "evir.focus",

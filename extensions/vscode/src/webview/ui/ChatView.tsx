@@ -2,7 +2,17 @@
  * The main Evir view: header (conversation + actions), messages / empty state, composer.
  * Streaming, approvals and activity are driven by host messages (see useHostEvents).
  */
-import { History, Paperclip, Pencil, Plus, Send, Settings, Trash2, X } from "lucide-react";
+import {
+  Download,
+  History,
+  Paperclip,
+  Pencil,
+  Plus,
+  Send,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import type { Strings } from "../../localization";
@@ -411,6 +421,16 @@ function Header({ state, labels, actions }: { state: State; labels: Strings; act
         onClick={() => renameActive(state, labels)}
       >
         <Pencil />
+      </IconButton>
+      <IconButton
+        id="export-session"
+        label={labels.exportConversation}
+        disabled={!state.activeSessionId || state.messages.length === 0}
+        onClick={() =>
+          state.activeSessionId && post({ type: "export-session", id: state.activeSessionId })
+        }
+      >
+        <Download />
       </IconButton>
       <IconButton
         id="delete-session"

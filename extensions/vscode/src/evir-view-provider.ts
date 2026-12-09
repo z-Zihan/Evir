@@ -21,6 +21,7 @@ import { createSharedToolRuntime } from "./shared-tools";
 import { parseAutoApprove, type AutoApprovePolicy } from "./auto-approve";
 import { loadRules } from "./rules";
 import { McpManager, type McpServerEntry } from "./mcp-manager";
+import { conversationToMarkdown, markdownFileName } from "./markdown-export";
 import { SkillStore } from "./skills";
 
 const CONSENT_KEY = "evir.agentConsent";
@@ -475,6 +476,47 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     await this.sendState();
   }
 
+  /**
+   * Exports a conversation (the active one when no id is given) as a Markdown file the user
+   * picks via the save dialog. The file is written locally only; nothing leaves the machine.
+   */
+  async exportSession(id?: string): Promise<void> {
+    const text = strings();
+    const session = id ? this.conversationStore.get(id) : this.conversationStore.active();
+    if (!session || session.messages.length === 0) {
+      void vscode.window.showInformationMessage(text.exportNothing);
+      return;
+    }
+    const profile = session.profileId ? this.providerStore.get(session.profileId) : undefined;
+    const markdown = conversationToMarkdown(session, {
+      exportedAt: Date.now(),
+      model: profile ? `${profile.name} (${profile.modelId})` : undefined,
+    });
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+    const fileName = markdownFileName(session);
+    const target = await vscode.window.showSaveDialog({
+      title: text.exportConversation,
+      saveLabel: text.exportConversation,
+      filters: { Markdown: ["md"] },
+      ...(folder ? { defaultUri: vscode.Uri.joinPath(folder, fileName) } : {}),
+    });
+    if (!target) return;
+    try {
+      await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(markdown));
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        `${text.exportFailed}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return;
+    }
+    const open = text.openFile;
+    const action = await vscode.window.showInformationMessage(
+      text.exportSaved.replace("{path}", target.fsPath || target.toString()),
+      open,
+    );
+    if (action === open) await vscode.window.showTextDocument(target, { preview: true });
+  }
+
   /** QuickPick over saved conversations. */
   async history(): Promise<void> {
     const text = strings();
@@ -596,6 +638,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (message.type === "select-session") await this.selectSession(message.id);
       if (message.type === "rename-session") await this.renameSession(message.id, message.title);
       if (message.type === "delete-session") await this.deleteSession(message.id);
+      if (message.type === "export-session") await this.exportSession(message.id);
       if (message.type === "attach") await this.attachFiles();
       if (message.type === "open-link") {
         // Only http(s) leaves the webview; the schema already rejects other schemes.

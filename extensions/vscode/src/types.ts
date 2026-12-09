@@ -116,6 +116,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
     title: z.string().trim().max(120),
   }),
   z.object({ type: z.literal("delete-session"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("export-session"), id: z.string().min(1).max(64) }),
   /** Permission level for the active conversation: "ask-each" (default), "auto-write" (files yes, commands still ask), "read-only". */
   z.object({
     type: z.literal("set-permission"),
