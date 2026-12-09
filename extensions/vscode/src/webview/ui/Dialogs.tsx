@@ -14,6 +14,7 @@ import type { ProviderDraft, ProviderConfig } from "../../types";
 import { post, type State } from "../main";
 import { McpSettings } from "./McpSettings";
 import { SkillsSettings } from "./SkillsSettings";
+import { sessionUsageSuffix, UsageTotalLine } from "./Usage";
 import { Button, Checkbox, Field, Input, Select, Textarea, TwoStepDelete } from "./primitives";
 
 const PROTOCOLS: Array<{ id: ProviderConfig["protocolId"]; label: string }> = [
@@ -459,6 +460,7 @@ export function SessionsDialog({ state, labels }: { state: State; labels: String
               <div className="truncate text-[11px] text-muted">
                 {new Date(session.updatedAt).toLocaleString()}
                 {session.mode ? ` · ${session.mode === "agent" ? labels.agent : labels.ask}` : ""}
+                {sessionUsageSuffix(labels, session.usage)}
               </div>
             </div>
             <div
@@ -720,6 +722,26 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
                   </span>
                 </label>
               </div>
+            </section>
+            <section id="usage-settings" className="border-t border-border pt-3">
+              <h2 className="mb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">
+                {labels.usageTitle}
+              </h2>
+              <div className="flex items-center gap-2">
+                <UsageTotalLine total={state.usage.total} labels={labels} />
+                <Button
+                  id="reset-usage"
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto shrink-0"
+                  disabled={state.usage.total.calls === 0}
+                  onClick={() => post({ type: "reset-usage" })}
+                >
+                  {labels.resetUsage}
+                </Button>
+              </div>
+              <p className="mt-1 text-[11px] text-muted">{labels.usageHint}</p>
             </section>
             <div className="flex justify-end">
               <Button

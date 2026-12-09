@@ -1,3 +1,4 @@
+import type { TokenBreakdown } from "../../../src/core/usage/types";
 import type { ProviderConfig } from "./types";
 import type { ProviderClient } from "./provider-client";
 import type { ConversationMode, PermissionLevel } from "./types";
@@ -84,6 +85,11 @@ export interface AgentRunnerRunOptions {
   /** Sub-agent runtime: its own tool list (never including `agent`) and system instruction. */
   tools?: ExtensionTool[] | undefined;
   systemInstruction?: string | undefined;
+  /**
+   * Called once per finished model call that reported usage (sub-agent calls included), so the
+   * host can count tokens even when the run later fails or is stopped.
+   */
+  onUsage?: ((usage: TokenBreakdown) => void) | undefined;
 }
 
 export class AgentRunner {
@@ -131,6 +137,7 @@ export class AgentRunner {
         (turnContent) => options.onDelta(joinVisible(beforeTurn, turnContent)),
         options.modelOptions,
       );
+      if (turn.usage) options.onUsage?.(turn.usage);
       visible = joinVisible(visible, turn.content);
       if (turn.error) {
         // The user pressed Stop: the provider reports a cancellation error, but from the
@@ -313,6 +320,7 @@ export class AgentRunner {
         modelOptions: runOptions.modelOptions,
         tools: childTools,
         systemInstruction: subagentSystem(type),
+        onUsage: runOptions.onUsage,
       });
       const report = subagentReport(input, type, result, Date.now() - started);
       onEvent?.({

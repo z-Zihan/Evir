@@ -63,6 +63,57 @@ describe("AnthropicMessagesAdapter", () => {
     });
   });
 
+  it("merges message_start input tokens with message_delta output tokens into one usage event", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          sseResponse([
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg-2","usage":{"input_tokens":120,"cache_read_input_tokens":30,"cache_creation_input_tokens":10,"output_tokens":1}}}\n\n',
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}\n\n',
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
+          ]),
+        ),
+      ),
+    );
+
+    const events = await collect(new AnthropicMessagesAdapter({ apiKey: "test-key" }));
+
+    expect(events.filter((event) => event.type === "usage")).toEqual([
+      {
+        type: "usage",
+        usage: {
+          inputTokens: 120,
+          cachedInputTokens: 30,
+          cacheWriteTokens: 10,
+          outputTokens: 7,
+          totalTokens: 167,
+        },
+      },
+    ]);
+  });
+
+  it("prefers cumulative input tokens reported on message_delta", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          sseResponse([
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg-3","usage":{"input_tokens":5}}}\n\n',
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":9,"output_tokens":3}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
+          ]),
+        ),
+      ),
+    );
+
+    const events = await collect(new AnthropicMessagesAdapter({ apiKey: "test-key" }));
+
+    expect(events.find((event) => event.type === "usage")).toEqual({
+      type: "usage",
+      usage: { inputTokens: 9, outputTokens: 3, totalTokens: 12 },
+    });
+  });
+
   it("uses the Anthropic endpoint, headers, and request shape", async () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(sseResponse(['event: message_stop\ndata: {"type":"message_stop"}\n\n'])),

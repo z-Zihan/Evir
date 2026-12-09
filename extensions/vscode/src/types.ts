@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { UsageTotals } from "./usage";
 
 export const reasoningEffortSchema = z.enum(["off", "low", "medium", "high"]);
 export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
@@ -117,6 +118,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("delete-session"), id: z.string().min(1).max(64) }),
   z.object({ type: z.literal("export-session"), id: z.string().min(1).max(64) }),
+  z.object({ type: z.literal("reset-usage") }),
   /** Permission level for the active conversation: "ask-each" (default), "auto-write" (files yes, commands still ask), "read-only". */
   z.object({
     type: z.literal("set-permission"),
@@ -164,6 +166,8 @@ export type HostMessage =
         updatedAt: number;
         mode?: string;
         profileId?: string;
+        /** Provider-reported tokens of this conversation (absent until a call reported usage). */
+        usage?: UsageTotals;
       }>;
       activeSessionId?: string | undefined;
       activeTitle: string;
@@ -175,6 +179,8 @@ export type HostMessage =
       workspaceTrusted: boolean;
       workspaceLocal: boolean;
       mode: ConversationMode;
+      /** Always sent (postMessage drops undefined, so an absent field would keep stale counts). */
+      usage: { session: UsageTotals; total: UsageTotals };
       settings: {
         language: "auto" | "en" | "zh";
         sendKey: "mod+enter" | "enter";

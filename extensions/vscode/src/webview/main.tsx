@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import type { Strings } from "../localization";
+import { EMPTY_TOTALS } from "../usage";
 import type { ConversationMode, HostMessage, PermissionLevel, WebviewMessage } from "../types";
 import { ChatView } from "./ui/ChatView";
 import { ProviderDialog, SessionsDialog, SettingsDialog, openDialog } from "./ui/Dialogs";
@@ -59,6 +60,7 @@ const initialState: State = {
   workspaceTrusted: false,
   workspaceLocal: false,
   mode: "ask",
+  usage: { session: EMPTY_TOTALS, total: EMPTY_TOTALS },
 };
 
 function App() {

@@ -23,6 +23,8 @@ import { loadRules } from "./rules";
 import { McpManager, type McpServerEntry } from "./mcp-manager";
 import { conversationToMarkdown, markdownFileName } from "./markdown-export";
 import { SkillStore } from "./skills";
+import { UsageStore } from "./usage-store";
+import type { TokenBreakdown } from "../../../src/core/usage/types";
 
 const CONSENT_KEY = "evir.agentConsent";
 
@@ -52,6 +54,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private readonly changes: ChangeTracker;
   private readonly mcp: McpManager;
   private readonly skills: SkillStore;
+  private readonly usage: UsageStore;
   /** Tools + storage of the most recent agent run (diff / rollback read its snapshots). */
   private lastSharedRuntime: ReturnType<typeof createSharedToolRuntime> | undefined;
   private readonly agentRunner: AgentRunner;
@@ -60,12 +63,14 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private view: vscode.WebviewView | undefined;
   private panel: vscode.WebviewPanel | undefined;
   private controller: AbortController | undefined;
+  private usageWrites: Promise<void> = Promise.resolve();
 
   constructor(private readonly context: vscode.ExtensionContext) {
     setLanguageResolver(() => this.language());
     this.providerStore = new ProviderStore(context);
     this.conversationStore = new ConversationStore(context);
     this.changes = new ChangeTracker(context);
+    this.usage = new UsageStore(context);
     this.mcp = new McpManager(context);
     this.mcp.onChange(() => void this.sendState());
     this.skills = new SkillStore(
@@ -471,6 +476,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (confirmed !== text.deleteConversation) return;
     if (session.id === this.conversationStore.active()?.id) this.stop();
     await this.conversationStore.delete(session.id);
+    await this.usage.forget(session.id);
     // No record is created here: with nothing left, the view is a fresh draft.
     await this.restoreActiveProfile();
     await this.sendState();
@@ -515,6 +521,35 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       open,
     );
     if (action === open) await vscode.window.showTextDocument(target, { preview: true });
+  }
+
+  /** `Evir: Reset Usage Statistics`: clears the token counters after a modal confirmation. */
+  async resetUsage(): Promise<void> {
+    const text = strings();
+    const confirmed = await vscode.window.showWarningMessage(
+      text.resetUsageConfirm,
+      { modal: true },
+      text.resetUsage,
+    );
+    if (confirmed !== text.resetUsage) return;
+    await this.usage.reset();
+    void vscode.window.showInformationMessage(text.resetUsageDone);
+    await this.sendState();
+  }
+
+  /**
+   * Counts one finished model call toward its conversation (if it still exists) and the
+   * all-time total. Writes are chained so calls of one run land in order.
+   */
+  private recordUsage(sessionId: string | undefined, usage: TokenBreakdown): Promise<void> {
+    this.usageWrites = this.usageWrites
+      .then(() => {
+        const live = this.conversationStore.list().map((session) => session.id);
+        const target = sessionId && live.includes(sessionId) ? sessionId : undefined;
+        return this.usage.record(usage, target, live);
+      })
+      .catch(() => undefined);
+    return this.usageWrites;
   }
 
   /** QuickPick over saved conversations. */
@@ -639,6 +674,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (message.type === "rename-session") await this.renameSession(message.id, message.title);
       if (message.type === "delete-session") await this.deleteSession(message.id);
       if (message.type === "export-session") await this.exportSession(message.id);
+      if (message.type === "reset-usage") await this.resetUsage();
       if (message.type === "attach") await this.attachFiles();
       if (message.type === "open-link") {
         // Only http(s) leaves the webview; the schema already rejects other schemes.
@@ -810,6 +846,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               tools: [...shared.tools, ...this.mcp.tools()],
               maxSteps: this.readSettings().maxSteps,
               modelOptions: this.modelOptions(credentials.config),
+              onUsage: (usage) => void this.recordUsage(runSessionId, usage),
               onEvent: (event) => {
                 const seq = (activitySeq += 1);
                 if (event.kind === "approval-waiting") {
@@ -864,6 +901,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
               onDelta,
               this.modelOptions(credentials.config),
             );
+      // Ask is a single provider call; Agent/Plan already reported each call via onUsage.
+      if (mode === "ask" && "usage" in result && result.usage) {
+        void this.recordUsage(runSessionId, result.usage);
+      }
+      // The settled state below must already carry this run's counts.
+      await this.usageWrites;
       // Tool calls that were denied/failed and never succeeded make the run
       // incomplete even though the model produced a final answer (P0-4).
       const unresolved: string[] = (result as AgentResult).unresolvedFailures ?? [];
@@ -911,6 +954,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       await this.sendState();
     } catch (error) {
       const stopped = controller.signal.aborted;
+      await this.usageWrites;
       await this.post({
         type: "stream-end",
         messageId: assistantId,
@@ -1067,6 +1111,7 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         updatedAt: s.updatedAt,
         ...(s.mode ? { mode: s.mode } : {}),
         ...(s.profileId ? { profileId: s.profileId } : {}),
+        ...(this.usage.session(s.id).calls > 0 ? { usage: this.usage.session(s.id) } : {}),
       })),
       activeSessionId: this.conversationStore.active()?.id,
       activeTitle: this.conversationStore.active()?.title ?? "",
@@ -1107,6 +1152,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         vscode.workspace.workspaceFolders?.every((folder) => folder.uri.scheme === "file"),
       ),
       mode: mode ?? defaultMode,
+      usage: {
+        session: this.usage.session(this.conversationStore.active()?.id),
+        total: this.usage.total(),
+      },
     });
   }
 

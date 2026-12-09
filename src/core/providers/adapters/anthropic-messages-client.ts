@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { anthropicOptions } from "./request-options";
 import type { ProtocolAdapterId } from "../types";
+import type { TokenBreakdown } from "../../usage/types";
 import {
   ProviderErrorType,
   type ProtocolAdapter,
@@ -126,6 +127,9 @@ export class AnthropicMessagesClient implements ProtocolAdapter {
     let finishReason = "stop";
     let started = false;
     let streamStarted = false;
+    // Anthropic splits usage: input (and cache) tokens arrive on message_start, output tokens
+    // on message_delta. Remember the former and emit one merged usage event at message_delta.
+    let promptUsage: TokenBreakdown = {};
     try {
       const response = await this.request(
         {
@@ -170,7 +174,9 @@ export class AnthropicMessagesClient implements ProtocolAdapter {
         const root = asRecord(payload);
         const eventType = sse.event ?? asString(root?.type);
         if (eventType === "message_start") {
-          responseId = asString(asRecord(root?.message)?.id) ?? responseId;
+          const message = asRecord(root?.message);
+          responseId = asString(message?.id) ?? responseId;
+          promptUsage = anthropicPromptUsage(asRecord(message?.usage));
         }
         if (!started && eventType !== "ping") {
           started = true;
@@ -188,9 +194,8 @@ export class AnthropicMessagesClient implements ProtocolAdapter {
           if (text) yield { type: "text-delta", text };
         } else if (eventType === "message_delta") {
           finishReason = asString(asRecord(root?.delta)?.stop_reason) ?? finishReason;
-          const usage = asRecord(root?.usage);
-          const outputTokens = asNumber(usage?.output_tokens);
-          if (outputTokens !== undefined) yield { type: "usage", usage: { outputTokens } };
+          const usage = mergeAnthropicUsage(promptUsage, asRecord(root?.usage));
+          if (usage) yield { type: "usage", usage };
         } else if (eventType === "error") {
           yield { type: "error", error: streamError(root) };
           return;
@@ -224,4 +229,40 @@ export class AnthropicMessagesClient implements ProtocolAdapter {
       ...(signal ? { signal } : {}),
     });
   }
+}
+
+/** Prompt-side usage from `message_start.message.usage` (input plus prompt-cache reads/writes). */
+function anthropicPromptUsage(usage: Record<string, unknown> | undefined): TokenBreakdown {
+  const inputTokens = asNumber(usage?.input_tokens);
+  const cachedInputTokens = asNumber(usage?.cache_read_input_tokens);
+  const cacheWriteTokens = asNumber(usage?.cache_creation_input_tokens);
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+  };
+}
+
+/**
+ * Merges the remembered prompt usage with `message_delta.usage` (whose counts are cumulative and
+ * win when present). `totalTokens` is only reported when both input and output are known; it
+ * counts input, cache reads/writes and output — everything the request processed.
+ */
+function mergeAnthropicUsage(
+  prompt: TokenBreakdown,
+  delta: Record<string, unknown> | undefined,
+): TokenBreakdown | undefined {
+  const fromDelta = anthropicPromptUsage(delta);
+  const merged: TokenBreakdown = { ...prompt, ...fromDelta };
+  const outputTokens = asNumber(delta?.output_tokens);
+  if (outputTokens !== undefined) merged.outputTokens = outputTokens;
+  if (merged.inputTokens === undefined && merged.outputTokens === undefined) return undefined;
+  if (merged.inputTokens !== undefined && merged.outputTokens !== undefined) {
+    merged.totalTokens =
+      merged.inputTokens +
+      (merged.cachedInputTokens ?? 0) +
+      (merged.cacheWriteTokens ?? 0) +
+      merged.outputTokens;
+  }
+  return merged;
 }
