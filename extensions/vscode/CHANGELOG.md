@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.10.0
+
+Conversation export (#78): any conversation can be saved as a Markdown file — handy for sharing a session, attaching it to an issue, or keeping notes outside VS Code.
+
+### Export as Markdown
+
+Three entry points: the **export button** in the chat toolbar (between rename and delete; disabled on a draft or an empty conversation), an **export button on every row** of the conversation history, and the command **`Evir: Export Conversation as Markdown`** (`evir.exportConversation`, exports the active conversation). A save dialog picks the target (defaults to the workspace root, `.md` filter); the file is written locally only — nothing leaves the machine. A toast confirms the path and offers **Open file**; write failures show an error, and an empty conversation says there is nothing to export. English and Chinese strings.
+
+### Format
+
+Same layout as the desktop exporter:
+
+- `# <title> — YYYY-MM-DD`, then a `>` metadata line: mode · model (profile name + model id) · created · updated · message count.
+- One `## User` / `## Assistant` section per message. Bodies are kept **verbatim** (not escaped like the desktop does), so code blocks and the model's own Markdown survive; CRLF is normalised.
+- Stored tool messages collapse to a single line, `> Tool call \`name\` — <summary>` (≤ 120 chars), so a long tool output never floods the file.
+- Footer `---` + `*Exported from Evir on <ISO time>*`.
+- File name `<title>-<YYYY-MM-DD>.md`: Windows-reserved and control characters become `-`, max 60 characters, falls back when the title is empty.
+
+### QA
+
+- `test/markdown-export.test.ts` (9 cases): full-format snapshot, empty conversation and title, tool-call collapsing and truncation, 50k-character content with code blocks, empty bodies, file-name sanitising / fallback / truncation.
+- `visual-qa.mjs`: toolbar icon in place, no horizontal overflow on a narrow sidebar.
+
 ## 0.9.0 — parity with the desktop's feature set
 
 子涵: "别人家的产品可以设置的东西很多，至少把 Evir 项目上带的功能都加上". Research notes: `evir-vscode/调研-Evir扩展功能对齐-20261202.md` (in the Evir repo under `extensions/vscode/docs/`). Every feature below reuses the desktop's core code where it exists.
