@@ -24,6 +24,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("evir.history", () => provider.history()),
     vscode.commands.registerCommand("evir.renameConversation", () => provider.renameSession()),
     vscode.commands.registerCommand("evir.deleteConversation", () => provider.deleteSession()),
+    vscode.commands.registerCommand("evir.exportConversation", () => provider.exportSession()),
     vscode.commands.registerCommand("evir.stop", () => provider.stop()),
     vscode.commands.registerCommand("evir.showLastDiff", () => provider.showLastDiff()),
     vscode.commands.registerCommand("evir.revertLastChange", () => provider.revertLastChange()),

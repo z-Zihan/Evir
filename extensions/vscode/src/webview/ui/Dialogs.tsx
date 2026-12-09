@@ -3,7 +3,7 @@
  * <dialog> elements — VS Code users expect the modal focus trap, and the QA harness relies on the
  * ids — but their contents are React so the forms share the shadcn primitives with the rest.
  */
-import { Pencil, Plus, X } from "lucide-react";
+import { Download, Pencil, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -467,6 +467,17 @@ export function SessionsDialog({ state, labels }: { state: State; labels: String
               onKeyDown={(event) => event.stopPropagation()}
             >
               <SessionRename session={session} labels={labels} />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                title={labels.exportConversation}
+                aria-label={labels.exportConversation}
+                onClick={() => post({ type: "export-session", id: session.id })}
+                className="text-muted hover:text-foreground"
+              >
+                <Download className="size-3" />
+              </Button>
               <TwoStepDelete
                 title={labels.deleteConversation}
                 onConfirm={() => post({ type: "delete-session", id: session.id })}
