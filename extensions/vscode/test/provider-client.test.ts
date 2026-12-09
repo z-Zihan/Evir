@@ -127,3 +127,42 @@ describe("ProviderClient idle timeout", () => {
     expect(turn.content).toBe("ab");
   });
 });
+
+describe("ProviderClient usage", () => {
+  it("returns the provider-reported usage of the call", async () => {
+    const baseUrl = await sseServer([
+      JSON.stringify({ id: "r1", choices: [{ delta: { content: "Hi" }, finish_reason: "stop" }] }),
+      JSON.stringify({
+        id: "r1",
+        choices: [],
+        usage: { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13 },
+      }),
+      "[DONE]",
+    ]);
+    const result = await new ProviderClient().stream(
+      { protocolId: "openai-compatible-chat", baseUrl, modelId: "test-model" },
+      "test-key",
+      [{ role: "user", content: "Hi" }],
+      undefined,
+      new AbortController().signal,
+      () => undefined,
+    );
+    expect(result.usage).toMatchObject({ inputTokens: 11, outputTokens: 2, totalTokens: 13 });
+  });
+
+  it("leaves usage absent when the provider sent none", async () => {
+    const baseUrl = await sseServer([
+      JSON.stringify({ id: "r1", choices: [{ delta: { content: "Hi" }, finish_reason: "stop" }] }),
+      "[DONE]",
+    ]);
+    const result = await new ProviderClient().stream(
+      { protocolId: "openai-compatible-chat", baseUrl, modelId: "test-model" },
+      "test-key",
+      [{ role: "user", content: "Hi" }],
+      undefined,
+      new AbortController().signal,
+      () => undefined,
+    );
+    expect(result.usage).toBeUndefined();
+  });
+});

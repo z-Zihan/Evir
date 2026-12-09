@@ -19,6 +19,7 @@ import type { Strings } from "../../localization";
 import type { ConversationMode, HostMessage, PermissionLevel } from "../../types";
 import { openDialog } from "./Dialogs";
 import { post, type State } from "../main";
+import { UsageStatus } from "./Usage";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Button, IconButton, SelectInline, SendButton, Textarea } from "./primitives";
@@ -383,6 +384,7 @@ export function ChatView({
             onSend={submit}
           />
         </div>
+        <UsageStatus usage={state.usage.session} labels={labels} />
       </footer>
     </div>
   );

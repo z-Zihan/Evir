@@ -3,7 +3,9 @@ import type {
   ProviderStreamEvent,
   ProviderStreamOptions,
 } from "../../../src/core/providers/stream-events";
+import type { TokenBreakdown } from "../../../src/core/usage/types";
 import type { ProviderConfig } from "./types";
+import { mergeCallUsage } from "./usage";
 
 export interface ModelToolCall {
   id: string;
@@ -17,6 +19,8 @@ export interface ProviderTurn {
   completed: boolean;
   stopped: boolean;
   error?: string;
+  /** Provider-reported token usage for this call (absent when the provider sent none). */
+  usage?: TokenBreakdown;
 }
 
 const PROVIDER_IDLE_TIMEOUT_MS = 30_000;
@@ -62,6 +66,7 @@ export class ProviderClient {
     let content = "";
     let completed = false;
     let error: string | undefined;
+    let usage: TokenBreakdown | undefined;
     const calls = new Map<string, ModelToolCall>();
     // Idle timeout: a provider that stops sending (or never starts) must not leave the composer
     // locked until the user presses Stop. Reschedules on every event, so long streams keep going.
@@ -95,6 +100,7 @@ export class ProviderClient {
         });
         if (event.type === "response-complete") completed = true;
         if (event.type === "error") error = event.error.message;
+        if (event.type === "usage") usage = mergeCallUsage(usage, event.usage);
       }
     } finally {
       clearTimeout(idleTimer);
@@ -108,6 +114,7 @@ export class ProviderClient {
       completed,
       stopped: signal.aborted,
       ...(error ? { error } : {}),
+      ...(usage ? { usage } : {}),
     };
   }
 
