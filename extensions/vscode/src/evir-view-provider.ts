@@ -77,20 +77,10 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       context,
       path.join(context.extensionPath, "dist", "skills", "builtin"),
     );
-    this.skills.onChange(() => void this.sendState());
+    const unsubscribeSkills = this.skills.onChange(() => void this.sendState());
     void this.skills.reload();
     this.disposables.push(
-      vscode.workspace.onDidChangeWorkspaceFolders(
-        () => void this.skills.reload().then(() => this.sendState()),
-      ),
-    );
-    this.skills = new SkillStore(
-      context,
-      path.join(context.extensionPath, "dist", "skills", "builtin"),
-    );
-    this.skills.onChange(() => void this.sendState());
-    void this.skills.reload();
-    this.disposables.push(
+      { dispose: unsubscribeSkills },
       vscode.workspace.onDidChangeWorkspaceFolders(
         () => void this.skills.reload().then(() => this.sendState()),
       ),
