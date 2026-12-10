@@ -73,7 +73,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.changes = new ChangeTracker(context);
     this.usage = new UsageStore(context);
     this.mcp = new McpManager(context);
-    this.mcp.onChange(() => void this.sendState());
+    const unsubscribeMcp = this.mcp.onChange(() => void this.sendState());
+    this.disposables.push({ dispose: unsubscribeMcp });
     this.skills = new SkillStore(
       context,
       path.join(context.extensionPath, "dist", "skills", "builtin"),
