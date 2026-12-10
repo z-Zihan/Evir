@@ -202,6 +202,14 @@ const en = {
   askHint: "No file access — plain Q&A about what you paste",
   agentHint:
     "Model reads / edits files on its own judgement; writes and commands need your approval",
+  slashMenu: "Commands",
+  slashNew: "Start a new conversation",
+  slashExport: "Export this conversation as Markdown",
+  slashPlan: "Switch to Plan mode",
+  slashAgent: "Switch to Agent mode",
+  slashHelp: "Show available commands",
+  slashHelpTitle: "Evir commands",
+  slashUnavailable: "/{command} is not available: {reason}",
 };
 
 const zh: typeof en = {
@@ -402,6 +410,14 @@ const zh: typeof en = {
     "未启用 Agent 模式，保持在问答模式。随时切到 Agent 发一条消息即可再次授权。",
   askHint: "不读文件——只对你粘贴的内容做问答",
   agentHint: "模型自行决定是否读/改文件；写入和命令需要你审批",
+  slashMenu: "命令",
+  slashNew: "新建会话",
+  slashExport: "把当前会话导出为 Markdown",
+  slashPlan: "切换到规划模式",
+  slashAgent: "切换到 Agent 模式",
+  slashHelp: "列出可用命令",
+  slashHelpTitle: "Evir 命令",
+  slashUnavailable: "/{command} 当前不可用：{reason}",
 };
 
 export type Strings = typeof en;

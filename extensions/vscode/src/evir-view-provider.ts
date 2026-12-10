@@ -23,6 +23,7 @@ import { loadRules } from "./rules";
 import { McpManager, type McpServerEntry } from "./mcp-manager";
 import { conversationToMarkdown, markdownFileName } from "./markdown-export";
 import { SkillStore } from "./skills";
+import { formatSlashHelp } from "./slash-commands";
 import { UsageStore } from "./usage-store";
 import type { TokenBreakdown } from "../../../src/core/usage/types";
 
@@ -690,6 +691,8 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         await this.conversationStore.setMode(message.mode);
         await this.sendState();
       }
+      if (message.type === "show-slash-help")
+        void vscode.window.showInformationMessage(formatSlashHelp(text));
       if (message.type === "approve" || message.type === "deny") {
         const resolve = this.approvals.get(message.requestId);
         if (resolve) {
