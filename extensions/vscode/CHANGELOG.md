@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.11.0
+
+Token usage (#80) and slash commands in the composer (#82), plus two lifecycle fixes in the view provider.
+
+### Token usage
+
+Evir counts the tokens each provider reports per model call and shows them in three places: a **status line under the composer** for the active conversation (total, input and output), a **per-row total** in the conversation history, and the **all-time total** on the settings page. **`Evir: Reset Usage Statistics`** (`evir.resetUsage`, also a button in settings) clears the counters after a confirmation; conversations are kept.
+
+- Every call is counted: Ask's single call, each Agent step, sub-agent calls, and calls that ended in an error. Calls without provider-reported usage are not counted — nothing is estimated.
+- Only counts are stored, locally and versioned: per-conversation totals in workspace state, the all-time total in global state. Corrupt or other-version data is set aside under `<key>.raw` and counting restarts at zero. Deleting a conversation drops its entry.
+- Anthropic: input and cache tokens from `message_start` are now merged with output tokens from `message_delta` (previously only output tokens were reported).
+
+### Slash commands
+
+Typing `/` as the whole first word of the composer opens a command menu, filtered by prefix: **`/new`**, **`/export`**, **`/plan`**, **`/agent`**, **`/help`**. Up/Down select, Enter/Tab run, Esc closes (the menu reopens once the draft changes), click runs; the IME-confirm Enter is ignored. A command only runs when it is the entire input, so `/plan look at this` and an unknown `/foo` are sent as normal messages. Commands reuse the existing paths (new conversation, export, mode switch — Agent consent still happens on the first send); when Plan, Agent or export is unavailable the command shows the same reason as the disabled button. English and Chinese strings.
+
+### Fixes
+
+- **Skill store registered twice** (#81, since 0.9.0): the view provider created and subscribed two skill stores, so every workspace-folder change reloaded skills twice. One store now, and its listener is removed on dispose.
+- **MCP listener not unsubscribed**: disposing the view provider left its MCP change listener attached, so the "stopping" / "disconnected" events of the shutdown re-sent state during and after teardown. The listener is now removed on dispose, and the MCP manager clears its listeners when disposed.
+
+### QA
+
+- Unit tests: usage parsing and store (`usage.test.ts`, `usage-store.test.ts`, `usage-ui.test.ts`), Anthropic usage merging, slash parsing / filtering / keys (`slash-commands.test.ts`) and the host `/help` handler, regression tests for both fixes.
+- `selftest-real.mjs` (real VS Code + real model, OpenAI-compatible endpoint): new check that the usage status line shows a non-zero token count after a real reply — 30/30 in English, Chinese and light theme.
+- `visual-qa.mjs`: slash menu block and screenshot; the conversation step now presses the configured send key, so the `mod+enter` suite runs to the end.
+
 ## 0.10.0
 
 Conversation export (#78): any conversation can be saved as a Markdown file — handy for sharing a session, attaching it to an issue, or keeping notes outside VS Code.
