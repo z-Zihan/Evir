@@ -17,6 +17,14 @@ import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import type { Strings } from "../../localization";
 import type { ConversationMode, HostMessage, PermissionLevel } from "../../types";
+import {
+  exactSlashCommand,
+  executeSlashCommand,
+  matchSlashCommands,
+  slashMenuKey,
+  type SlashCommandId,
+} from "../../slash-commands";
+import { SLASH_MENU_ID, SlashMenu, slashOptionId } from "./SlashMenu";
 import { openDialog } from "./Dialogs";
 import { post, type State } from "../main";
 import { UsageStatus } from "./Usage";
@@ -115,6 +123,11 @@ export function ChatView({
   const [attachments, setAttachments] = useState<
     Array<{ key: string; label: string; text: string }>
   >([]);
+  // Slash menu: highlighted row, and the draft the user dismissed it for (Esc) — it stays closed
+  // until the next edit (cleared in the textarea's onChange), so `/…` can still be sent as plain
+  // text.
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
   const stickToBottom = useRef(true);
@@ -185,7 +198,36 @@ export function ChatView({
   })();
   const agentBlocked = Boolean(disclosure);
 
+  const slashItems = slashDismissed === draft ? [] : matchSlashCommands(draft);
+  const slashSelected = Math.min(slashIndex, Math.max(0, slashItems.length - 1));
+  const slashContext = {
+    activeSessionId: state.activeSessionId,
+    messageCount: state.messages.length,
+    agentBlockedReason: disclosure,
+  };
+  // Same paths as the header "+" / export button and the mode toggles.
+  const runSlash = (id: SlashCommandId) => {
+    executeSlashCommand(id, slashContext, labels, {
+      newSession: actions.newSession,
+      exportSession: (sessionId) => post({ type: "export-session", id: sessionId }),
+      setMode: actions.setMode,
+      showHelp: () => post({ type: "show-slash-help" }),
+      notify: (text) =>
+        setLive((previous) => ({ ...previous, status: { text, level: "warning" } })),
+    });
+    setDraft("");
+    setSlashIndex(0);
+    setSlashDismissed(null);
+    promptRef.current?.focus();
+  };
+
   const submit = () => {
+    // Only a command that is the whole input runs; `/plan look at this` or `/foo` is a message.
+    const command = slashDismissed === draft ? undefined : exactSlashCommand(draft);
+    if (command) {
+      runSlash(command);
+      return;
+    }
     const prefix = attachments.map((item) => item.text.trim()).join("\n");
     const text = [prefix, draft.trim()].filter(Boolean).join("\n\n");
     if (!text || state.running) return;
@@ -201,8 +243,24 @@ export function ChatView({
     }));
 
   const onKey = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    if (slashItems.length > 0) {
+      const result = slashMenuKey(
+        { key: event.key, isComposing: composing, shiftKey: event.shiftKey },
+        slashItems.length,
+        slashSelected,
+      );
+      if (result.kind !== "pass") {
+        event.preventDefault();
+        if (result.kind === "move") setSlashIndex(result.index);
+        if (result.kind === "close") setSlashDismissed(draft);
+        const picked = slashItems[slashSelected];
+        if (result.kind === "run" && picked) runSlash(picked);
+        return;
+      }
+    }
     if (event.key !== "Enter") return;
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return; // IME candidate confirmation
+    if (composing) return; // IME candidate confirmation
     const mod = event.metaKey || event.ctrlKey;
     if (mod) {
       event.preventDefault();
@@ -320,7 +378,15 @@ export function ChatView({
           </p>
         )}
 
-        <div className="composer rounded-lg border border-border bg-surface focus-within:border-border-strong">
+        <div className="composer relative rounded-lg border border-border bg-surface focus-within:border-border-strong">
+          <SlashMenu
+            items={slashItems}
+            selected={slashSelected}
+            context={slashContext}
+            labels={labels}
+            onRun={runSlash}
+            onHover={setSlashIndex}
+          />
           {attachments.length > 0 && (
             <div id="attachments" className="flex flex-wrap gap-1.5 px-3 pt-2.5">
               {attachments.map((item) => (
@@ -349,8 +415,18 @@ export function ChatView({
             ref={promptRef}
             id="prompt"
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setSlashIndex(0);
+              // Any edit ends an Esc dismissal; otherwise typing back to the dismissed text
+              // (e.g. `/he` → `/foo` → `/he`) would keep the menu closed for that exact draft.
+              setSlashDismissed(null);
+            }}
             onKeyDown={onKey}
+            aria-controls={slashItems.length > 0 ? SLASH_MENU_ID : undefined}
+            aria-activedescendant={
+              slashItems[slashSelected] ? slashOptionId(slashItems[slashSelected]) : undefined
+            }
             rows={2}
             aria-label={state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk}
             placeholder={state.mode === "agent" ? labels.placeholderAgent : labels.placeholderAsk}

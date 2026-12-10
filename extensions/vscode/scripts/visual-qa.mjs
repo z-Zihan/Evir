@@ -28,6 +28,8 @@ const suffix =
   (theme === "light" ? "-light" : "") +
   (process.env.EVIR_QA_LANG ? "-" + process.env.EVIR_QA_LANG : "");
 const screenshotPath = (name) => path.join(outputPath, `${name}${suffix}.png`);
+// `evir.sendKey` in the test profile (below); steps that send a message press the matching key.
+const enterSends = process.env.EVIR_QA_SEND_KEY !== "mod+enter";
 const userDataPath = path.join(profilePath, "user-data");
 
 await mkdir(workspacePath, { recursive: true });
@@ -186,7 +188,8 @@ try {
   const modeBefore = await contentFrame.locator("#agent-mode").getAttribute("aria-pressed");
   if (modeBefore === "true") await contentFrame.locator("#ask-mode").click();
   await contentFrame.locator("#prompt").fill("hello from the conversation QA");
-  await contentFrame.locator("#prompt").press("Enter");
+  // Send with the configured key: under `mod+enter` a bare Enter only inserts a newline.
+  await contentFrame.locator("#prompt").press(enterSends ? "Enter" : "ControlOrMeta+Enter");
   await contentFrame
     .locator("#messages article")
     .filter({ hasText: "hello from the conversation QA" })
@@ -394,7 +397,56 @@ try {
     const errors = await contentFrame.locator("html").evaluate(() => window.__qaErrors);
     if (errors?.length) throw new Error("webview runtime error(s): " + JSON.stringify(errors));
   };
-  const enterSends = process.env.EVIR_QA_SEND_KEY !== "mod+enter";
+
+  // Slash menu: hidden by default, opens on "/", filters by prefix, Esc closes, unknown hides,
+  // Enter runs the highlighted command instead of sending, IME Enter does nothing.
+  const slashMenu = contentFrame.locator("#slash-menu");
+  const slashOptions = contentFrame.locator("#slash-menu [role=option]");
+  await contentFrame.locator("#prompt").fill("");
+  if (await slashMenu.count()) throw new Error("slash menu must be hidden by default");
+  await contentFrame.locator("#prompt").fill("/");
+  await slashMenu.waitFor({ state: "visible", timeout: 3000 });
+  if ((await slashOptions.count()) !== 5) throw new Error("bare / should list all 5 commands");
+  await iframe.screenshot({ path: screenshotPath("evir-slash-menu") });
+  await contentFrame.locator("#prompt").press("ArrowDown");
+  if ((await contentFrame.locator("#slash-option-export").getAttribute("aria-selected")) !== "true")
+    throw new Error("ArrowDown should highlight the second command");
+  await contentFrame.locator("#prompt").pressSequentially("he");
+  if ((await slashOptions.count()) !== 1) throw new Error("/he should filter to /help");
+  await contentFrame
+    .locator("#prompt")
+    .evaluate((node) =>
+      node.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+      ),
+    );
+  if ((await drained()).length !== 0) throw new Error("IME Enter must not run a slash command");
+  await contentFrame.locator("#prompt").press("Escape");
+  if (await slashMenu.count()) throw new Error("Esc should close the slash menu");
+  await contentFrame.locator("#prompt").fill("/foo");
+  if (await slashMenu.count()) throw new Error("unknown /foo should hide the slash menu");
+  await contentFrame.locator("#prompt").fill("/he");
+  await slashMenu.waitFor({ state: "visible", timeout: 3000 });
+  await contentFrame.locator("#prompt").press("Enter");
+  const afterSlash = await drained();
+  if (
+    afterSlash.some((m) => m.type === "send") ||
+    !afterSlash.some((m) => m.type === "show-slash-help")
+  )
+    throw new Error(
+      "Enter in the slash menu should run /help, not send: " + JSON.stringify(afterSlash),
+    );
+  if ((await contentFrame.locator("#prompt").inputValue()) !== "")
+    throw new Error("running a slash command should clear the composer");
+  if (enterSends) {
+    // A command followed by text is an ordinary message.
+    await contentFrame.locator("#prompt").fill("/plan look at this");
+    await contentFrame.locator("#prompt").press("Enter");
+    const plain = await sent();
+    if (plain.length !== 1 || plain[0].text !== "/plan look at this")
+      throw new Error("'/plan look at this' should be sent as a message: " + JSON.stringify(plain));
+  }
+  await assertNoRuntimeErrors();
 
   await contentFrame.locator("#prompt").fill("line one");
   await contentFrame.locator("#prompt").press("Shift+Enter");
