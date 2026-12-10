@@ -7,6 +7,9 @@ type Listener = () => void;
 
 const workspaceFolderListeners = new Set<Listener>();
 const skillCounters = { instances: 0, reloads: 0, onChangeSubscribed: 0, onChangeUnsubscribed: 0 };
+// The mocked McpManager keeps its listeners and does not clear them on dispose, so this
+// exercises the provider's own unsubscribe.
+const mcpListeners = new Set<Listener>();
 
 function eventRegistrar(target?: Set<Listener>) {
   return (listener: Listener) => {
@@ -50,8 +53,9 @@ vi.mock("../src/skills", () => ({
 
 vi.mock("../src/mcp-manager", () => ({
   McpManager: class {
-    onChange(): () => void {
-      return () => undefined;
+    onChange(listener: Listener): () => void {
+      mcpListeners.add(listener);
+      return () => mcpListeners.delete(listener);
     }
     dispose(): Promise<void> {
       return Promise.resolve();
@@ -72,16 +76,16 @@ function makeProvider() {
   >[0];
   const provider = new EvirViewProvider(context);
   // State pushes need a webview; none is attached in this test.
-  vi.spyOn(
-    provider as unknown as { sendState: () => Promise<void> },
-    "sendState",
-  ).mockResolvedValue();
-  return provider;
+  const sendState = vi
+    .spyOn(provider as unknown as { sendState: () => Promise<void> }, "sendState")
+    .mockResolvedValue();
+  return Object.assign(provider, { sendStateSpy: sendState });
 }
 
 describe("EvirViewProvider skill store wiring", () => {
   beforeEach(() => {
     workspaceFolderListeners.clear();
+    mcpListeners.clear();
     for (const key of Object.keys(skillCounters) as (keyof typeof skillCounters)[])
       skillCounters[key] = 0;
   });
@@ -107,5 +111,17 @@ describe("EvirViewProvider skill store wiring", () => {
     provider.dispose();
     expect(skillCounters.onChangeUnsubscribed).toBe(1);
     expect(workspaceFolderListeners.size).toBe(0);
+  });
+
+  it("stops reacting to MCP changes after dispose", () => {
+    const provider = makeProvider();
+    expect(mcpListeners.size).toBe(1);
+    for (const listener of [...mcpListeners]) listener();
+    expect(provider.sendStateSpy).toHaveBeenCalledTimes(1);
+    provider.sendStateSpy.mockClear();
+    provider.dispose();
+    expect(mcpListeners.size).toBe(0);
+    for (const listener of [...mcpListeners]) listener();
+    expect(provider.sendStateSpy).not.toHaveBeenCalled();
   });
 });

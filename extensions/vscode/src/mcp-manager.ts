@@ -222,6 +222,9 @@ export class McpManager implements vscode.Disposable {
   }
 
   async dispose(): Promise<void> {
+    // Drop listeners first: disconnecting below publishes "stopping"/"disconnected" (and an
+    // in-flight activate() may still settle), and nobody should be notified after dispose.
+    this.changeListeners.clear();
     for (const client of this.clients.values()) await client.disconnect().catch(() => undefined);
     this.clients.clear();
     this.statuses.clear();
