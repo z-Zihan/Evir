@@ -28,6 +28,8 @@ const suffix =
   (theme === "light" ? "-light" : "") +
   (process.env.EVIR_QA_LANG ? "-" + process.env.EVIR_QA_LANG : "");
 const screenshotPath = (name) => path.join(outputPath, `${name}${suffix}.png`);
+// `evir.sendKey` in the test profile (below); steps that send a message press the matching key.
+const enterSends = process.env.EVIR_QA_SEND_KEY !== "mod+enter";
 const userDataPath = path.join(profilePath, "user-data");
 
 await mkdir(workspacePath, { recursive: true });
@@ -186,7 +188,8 @@ try {
   const modeBefore = await contentFrame.locator("#agent-mode").getAttribute("aria-pressed");
   if (modeBefore === "true") await contentFrame.locator("#ask-mode").click();
   await contentFrame.locator("#prompt").fill("hello from the conversation QA");
-  await contentFrame.locator("#prompt").press("Enter");
+  // Send with the configured key: under `mod+enter` a bare Enter only inserts a newline.
+  await contentFrame.locator("#prompt").press(enterSends ? "Enter" : "ControlOrMeta+Enter");
   await contentFrame
     .locator("#messages article")
     .filter({ hasText: "hello from the conversation QA" })
@@ -394,7 +397,6 @@ try {
     const errors = await contentFrame.locator("html").evaluate(() => window.__qaErrors);
     if (errors?.length) throw new Error("webview runtime error(s): " + JSON.stringify(errors));
   };
-  const enterSends = process.env.EVIR_QA_SEND_KEY !== "mod+enter";
 
   // Slash menu: hidden by default, opens on "/", filters by prefix, Esc closes, unknown hides,
   // Enter runs the highlighted command instead of sending, IME Enter does nothing.

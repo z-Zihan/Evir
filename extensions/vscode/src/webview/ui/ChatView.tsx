@@ -124,7 +124,8 @@ export function ChatView({
     Array<{ key: string; label: string; text: string }>
   >([]);
   // Slash menu: highlighted row, and the draft the user dismissed it for (Esc) — it stays closed
-  // until the draft changes, so `/…` can still be sent as plain text.
+  // until the next edit (cleared in the textarea's onChange), so `/…` can still be sent as plain
+  // text.
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -417,6 +418,9 @@ export function ChatView({
             onChange={(event) => {
               setDraft(event.target.value);
               setSlashIndex(0);
+              // Any edit ends an Esc dismissal; otherwise typing back to the dismissed text
+              // (e.g. `/he` → `/foo` → `/he`) would keep the menu closed for that exact draft.
+              setSlashDismissed(null);
             }}
             onKeyDown={onKey}
             aria-controls={slashItems.length > 0 ? SLASH_MENU_ID : undefined}
