@@ -5,7 +5,7 @@
  *
  * Scenarios (each one is what a person would do, not what the code happens to make easy):
  *   1. configure a provider (openai-compatible, tool calling on) and test the connection
- *   2. Ask mode answers without touching the workspace
+ *   2. Ask mode answers without touching the workspace; the usage line shows real token counts
  *   3. Agent reads the project and explains it — tool cards render, no raw <tool_call> text
  *   4. Agent fixes a real bug end to end (read → edit → run tests) behind the approval card
  *   5. "Analyse my project" produces an actual analysis (not an apology)
@@ -239,6 +239,22 @@ try {
   let text = await transcript();
   check("Ask mode answers", /PONG/.test(text), text.slice(-60).replace(/\s+/g, " "));
   check("Ask mode leaves the workspace untouched", !existsSync(path.join(workspace, "PONG")));
+  // Token usage comes from the provider's real response (openai-chat-client parses `usage`), so
+  // the status line under the composer must appear and show a non-zero total.
+  const usageLine = await content
+    .locator("#usage-status")
+    .waitFor({ state: "visible", timeout: 10_000 })
+    .then(() => content.locator("#usage-status").evaluate((el) => el.textContent ?? ""))
+    .catch(() => "");
+  const usageMatch = /(\d+(?:\.\d+)?)\s*([kM]?)/.exec(usageLine);
+  const usageTotal = usageMatch
+    ? Number(usageMatch[1]) * (usageMatch[2] === "M" ? 1e6 : usageMatch[2] === "k" ? 1e3 : 1)
+    : 0;
+  check(
+    "usage status shows tokens after a real reply",
+    usageTotal > 0,
+    usageLine.trim() || "#usage-status not visible within 10s",
+  );
 
   // ───── 3. Agent reads and explains the project
   await content.locator("#agent-mode").click();
