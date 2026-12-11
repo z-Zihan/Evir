@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_IDLE_TIMEOUT_SECONDS, MIN_IDLE_TIMEOUT_SECONDS } from "./idle-timeout";
 import type { UsageTotals } from "./usage";
 
 export const reasoningEffortSchema = z.enum(["off", "low", "medium", "high"]);
@@ -25,6 +26,13 @@ export const providerProfileSchema = z.object({
   toolCalling: z.boolean(),
   reasoningEffort: reasoningEffortSchema.default("off"),
   temperature: z.number().min(0).max(2).optional(),
+  /** Max wait between two streamed events; absent = DEFAULT_IDLE_TIMEOUT_SECONDS. */
+  idleTimeoutSeconds: z
+    .number()
+    .int()
+    .min(MIN_IDLE_TIMEOUT_SECONDS)
+    .max(MAX_IDLE_TIMEOUT_SECONDS)
+    .optional(),
 });
 
 export type ProviderProfile = z.infer<typeof providerProfileSchema>;

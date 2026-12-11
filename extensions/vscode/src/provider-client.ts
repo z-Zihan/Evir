@@ -4,6 +4,7 @@ import type {
   ProviderStreamOptions,
 } from "../../../src/core/providers/stream-events";
 import type { TokenBreakdown } from "../../../src/core/usage/types";
+import { idleTimeoutMs } from "./idle-timeout";
 import type { ProviderConfig } from "./types";
 import { mergeCallUsage } from "./usage";
 
@@ -23,10 +24,9 @@ export interface ProviderTurn {
   usage?: TokenBreakdown;
 }
 
-const PROVIDER_IDLE_TIMEOUT_MS = 30_000;
-
 export class ProviderClient {
-  constructor(private readonly idleTimeoutMs = PROVIDER_IDLE_TIMEOUT_MS) {}
+  /** Fallback for profiles without `idleTimeoutSeconds` (tests inject a small value). */
+  constructor(private readonly defaultIdleTimeoutMs = idleTimeoutMs(undefined)) {}
   async test(
     config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">,
     apiKey: string,
@@ -44,7 +44,7 @@ export class ProviderClient {
   }
 
   async stream(
-    config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">,
+    config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId" | "idleTimeoutSeconds">,
     apiKey: string,
     messages: unknown[],
     tools: unknown[] | undefined,
@@ -70,18 +70,17 @@ export class ProviderClient {
     const calls = new Map<string, ModelToolCall>();
     // Idle timeout: a provider that stops sending (or never starts) must not leave the composer
     // locked until the user presses Stop. Reschedules on every event, so long streams keep going.
+    // The profile's own value wins; profiles saved before the field existed keep the default.
+    const timeoutMs =
+      config.idleTimeoutSeconds !== undefined
+        ? config.idleTimeoutSeconds * 1000
+        : this.defaultIdleTimeoutMs;
     const idle = new AbortController();
     const combined = AbortSignal.any([signal, idle.signal]);
-    let idleTimer = setTimeout(
-      () => idle.abort(new Error("Provider idle timeout")),
-      this.idleTimeoutMs,
-    );
+    let idleTimer = setTimeout(() => idle.abort(new Error("Provider idle timeout")), timeoutMs);
     const bump = () => {
       clearTimeout(idleTimer);
-      idleTimer = setTimeout(
-        () => idle.abort(new Error("Provider idle timeout")),
-        this.idleTimeoutMs,
-      );
+      idleTimer = setTimeout(() => idle.abort(new Error("Provider idle timeout")), timeoutMs);
     };
     try {
       for await (const event of adapter.stream({
