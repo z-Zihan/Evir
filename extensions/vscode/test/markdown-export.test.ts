@@ -105,6 +105,37 @@ describe("conversationToMarkdown", () => {
   });
 });
 
+describe("export date", () => {
+  // Node re-reads process.env.TZ on assignment, so the local-time behaviour is testable.
+  const withTimeZone = (zone: string, run: () => void) => {
+    const previous = process.env.TZ;
+    process.env.TZ = zone;
+    try {
+      run();
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  };
+  // 2026-12-11T17:30Z is 01:30 on 2026-12-12 in Shanghai and 09:30 on 2026-12-11 in Los Angeles.
+  const lateUtc = Date.UTC(2026, 11, 11, 17, 30, 0);
+
+  it("uses the local date in the heading and file name, not the UTC date", () => {
+    withTimeZone("Asia/Shanghai", () => {
+      const md = conversationToMarkdown(conv([], { createdAt: lateUtc }), { exportedAt: lateUtc });
+      expect(md.startsWith("# Fix the build — 2026-12-12\n")).toBe(true);
+      expect(markdownFileName({ title: "Fix the build", createdAt: lateUtc })).toBe(
+        "Fix the build-2026-12-12.md",
+      );
+    });
+    withTimeZone("America/Los_Angeles", () => {
+      expect(markdownFileName({ title: "Fix the build", createdAt: lateUtc })).toBe(
+        "Fix the build-2026-12-11.md",
+      );
+    });
+  });
+});
+
 describe("markdownFileName", () => {
   it("uses the title and creation date", () => {
     expect(markdownFileName({ title: "Fix the build", createdAt: CREATED })).toBe(

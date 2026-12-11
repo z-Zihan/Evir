@@ -28,8 +28,15 @@ export interface MarkdownExportOptions {
 export const TOOL_SUMMARY_MAX = 120;
 const UNTITLED = "Untitled conversation";
 
-function isoDate(timestamp: number): string {
-  return new Date(timestamp).toISOString().slice(0, 10);
+/**
+ * YYYY-MM-DD in the user's local time zone. The heading and file name carry a bare date with no
+ * zone marker, so it must be the date the user saw (UTC would print "yesterday" for anyone east
+ * of Greenwich exporting after local midnight). Full timestamps in the metadata stay ISO/UTC.
+ */
+function localDate(timestamp: number): string {
+  const date = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 function oneLine(text: string, max: number): string {
@@ -52,7 +59,7 @@ export function conversationToMarkdown(
   options: MarkdownExportOptions,
 ): string {
   const title = displayTitle(conversation.title);
-  const lines: string[] = [`# ${title} — ${isoDate(conversation.createdAt)}`, ""];
+  const lines: string[] = [`# ${title} — ${localDate(conversation.createdAt)}`, ""];
   const meta = [
     conversation.mode ? `Mode: ${conversation.mode}` : undefined,
     options.model ? `Model: ${options.model}` : undefined,
@@ -97,5 +104,5 @@ export function markdownFileName(
       .replace(/^[.\s-]+|[.\s-]+$/g, "")
       .slice(0, 60)
       .trim() || "conversation";
-  return `${base}-${isoDate(conversation.createdAt)}.md`;
+  return `${base}-${localDate(conversation.createdAt)}.md`;
 }

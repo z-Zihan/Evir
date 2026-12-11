@@ -12,6 +12,9 @@
  *   6. Stop interrupts a running agent
  *   7. Conversations: rename, history switch, new draft, delete with confirmation, empty draft not deletable
  *   8. Settings tabs; language; Markdown rendering of the answer
+ *   9. Slash commands: /plan and /agent switch mode, "/plan <text>" is a real message, /export
+ *      writes the file through the save dialog, /new opens an empty draft, clicking /help in the
+ *      menu runs it, and /plan without tool calling explains why it is unavailable
  *
  * Every check prints PASS/FAIL; the exit code is non-zero on any FAIL.
  */
@@ -455,6 +458,219 @@ try {
   const resize = await content.locator("#prompt").evaluate((el) => getComputedStyle(el).resize);
   check("composer is not resizable", resize === "none", resize);
   await shot("08-final");
+
+  // ───── 9. Slash commands end to end (real host: mode, new conversation, export, click, escape hatch)
+  const prompt = content.locator("#prompt");
+  const articleCount = () => content.locator("#messages article").count();
+  const promptValue = () => prompt.inputValue();
+  /** A command typed as the whole input and run with Enter (the menu is open while typing). */
+  const runCommand = async (command) => {
+    await prompt.fill(command);
+    await content.locator("#slash-menu").waitFor({ state: "visible", timeout: 3000 });
+    await prompt.press("Enter");
+  };
+  await content.locator("#new-session").click();
+  await content.locator("#empty").waitFor({ state: "visible" });
+  await content.locator("#ask-mode").click();
+  await content.locator('#ask-mode[aria-pressed="true"]').waitFor({ state: "attached" });
+
+  // a. /plan → Plan mode, nothing sent, composer cleared.
+  await runCommand("/plan");
+  const planOn = await content
+    .locator('#plan-mode[aria-pressed="true"]')
+    .waitFor({ state: "attached", timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.waitForTimeout(1500); // a send would have shown Stop / a user message by now
+  const afterPlan = {
+    articles: await articleCount(),
+    stop: await content.locator("#stop").isVisible(),
+    prompt: await promptValue(),
+  };
+  check(
+    "/plan switches to Plan without sending",
+    planOn && afterPlan.articles === 0 && !afterPlan.stop && afterPlan.prompt === "",
+    JSON.stringify({ planOn, ...afterPlan }),
+  );
+
+  // b. /agent → Agent mode.
+  await runCommand("/agent");
+  const agentOn = await content
+    .locator('#agent-mode[aria-pressed="true"]')
+    .waitFor({ state: "attached", timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(
+    "/agent switches to Agent without sending",
+    agentOn && (await articleCount()) === 0 && (await promptValue()) === "",
+    `agentOn=${agentOn}`,
+  );
+
+  // f. Escape hatch: a command followed by text is an ordinary message. Sent in Ask so the
+  // assertion "mode unchanged" is meaningful (running /plan would have switched to Plan).
+  await content.locator("#ask-mode").click();
+  await content.locator('#ask-mode[aria-pressed="true"]').waitFor({ state: "attached" });
+  const escapeText = "/plan 看一下这个项目";
+  const escapeSentAt = Date.now();
+  await sendAndWait(escapeText);
+  const userEcho = await content
+    .locator("#messages .is-user")
+    .filter({ hasText: escapeText })
+    .count();
+  const reply = await content
+    .locator("#messages .is-assistant")
+    .last()
+    .evaluate((el) => el.textContent ?? "")
+    .catch(() => "");
+  const modeAfterEscape = {
+    ask: await content.locator("#ask-mode").getAttribute("aria-pressed"),
+    plan: await content.locator("#plan-mode").getAttribute("aria-pressed"),
+  };
+  check(
+    "“/plan <text>” is sent as a message and gets a real reply",
+    userEcho === 1 && reply.replace(/^\s*Evir/, "").trim().length > 0,
+    `userEcho=${userEcho} reply=${reply.slice(-80).replace(/\s+/g, " ")}`,
+  );
+  check(
+    "“/plan <text>” leaves the mode unchanged",
+    modeAfterEscape.ask === "true" && modeAfterEscape.plan === "false",
+    JSON.stringify(modeAfterEscape),
+  );
+
+  // d. /export → VS Code's save dialog (native under Electron; intercepted in the main process
+  // like the delete confirmation above) → the Markdown file is written into the test workspace.
+  const exportPath = path.join(workspace, "slash-export.md");
+  const saveShown = app.evaluate(
+    ({ dialog }, target) =>
+      new Promise((resolve) => {
+        dialog.showSaveDialog = async () => {
+          resolve(true);
+          return { canceled: false, filePath: target };
+        };
+      }),
+    exportPath,
+  );
+  await runCommand("/export");
+  const exportDialog = await Promise.race([
+    saveShown,
+    new Promise((r) => setTimeout(() => r(false), 15_000)),
+  ]);
+  let exported = "";
+  for (let i = 0; i < 20 && !exported; i += 1) {
+    await page.waitForTimeout(500);
+    exported = await readFile(exportPath, "utf8").catch(() => "");
+  }
+  check(
+    "/export opens the save dialog and writes the file",
+    exportDialog === true && exported.length > 0 && (await promptValue()) === "",
+    `dialog=${exportDialog} bytes=${exported.length}`,
+  );
+  const firstLine = exported.split("\n")[0] ?? "";
+  // The conversation was created just now, so the bare date must be today's LOCAL date (either
+  // side of a midnight that fell during this step); a UTC date would be off after local midnight.
+  const localDay = (t) => {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const headingDate = / — (\d{4}-\d{2}-\d{2})$/.exec(firstLine)?.[1];
+  check(
+    "export starts with “# <title> — YYYY-MM-DD” (local date)",
+    /^# \S.* — \d{4}-\d{2}-\d{2}$/.test(firstLine) &&
+      [localDay(escapeSentAt), localDay(Date.now())].includes(headingDate ?? ""),
+    firstLine.slice(0, 80),
+  );
+  // Rendered Markdown vs. the raw file: compare with markup and whitespace stripped.
+  const plain = (s) => s.replace(/[*_`#>[\]()|\\-]/g, "").replace(/\s+/g, "");
+  const replyPlain = plain(reply.replace(/^\s*Evir/, ""));
+  const exportedPlain = plain(exported);
+  const snippets = [];
+  for (let i = 0; i + 16 <= replyPlain.length && snippets.length < 8; i += 16)
+    snippets.push(replyPlain.slice(i, i + 16));
+  check(
+    "export contains the real reply",
+    snippets.length > 0 && snippets.some((s) => exportedPlain.includes(s)),
+    snippets[0] ?? "empty reply",
+  );
+
+  // c. /new → a fresh, empty draft; the previous conversation is in the history.
+  await runCommand("/new");
+  const fresh = await content
+    .locator("#empty")
+    .waitFor({ state: "visible", timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(
+    "/new opens an empty conversation",
+    fresh && (await articleCount()) === 0 && (await promptValue()) === "",
+    `empty=${fresh} articles=${await articleCount()}`,
+  );
+  await content.locator("#session-title").click();
+  await content.locator("#sessions-dialog").waitFor({ state: "visible" });
+  const previousListed = await rows.filter({ hasText: "看一下这个项目" }).count();
+  const activeRows = await content.locator("#sessions-list .session-row.active").count();
+  await content.locator("#close-sessions").click();
+  check(
+    "/new keeps the previous conversation in the history",
+    previousListed === 1 && activeRows === 0,
+    `listed=${previousListed} activeRows=${activeRows}`,
+  );
+
+  // e. Mouse: type /he, click the /help item → host shows the command list, composer cleared.
+  await prompt.fill("/he");
+  await content.locator("#slash-option-help").click();
+  const helpToast = await page
+    .locator(".notifications-toasts")
+    .getByText(/Evir commands|Evir 命令/)
+    .first()
+    .waitFor({ state: "visible", timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  check(
+    "clicking /help in the menu runs it (host notification) and clears the composer",
+    helpToast && (await promptValue()) === "" && (await articleCount()) === 0,
+    `toast=${helpToast}`,
+  );
+  await shot("09-slash");
+
+  // g. Unavailable: turn tool calling off on the active profile → /plan says why, mode stays.
+  await content.locator("#open-config").click();
+  await content.locator("#provider-dialog").waitFor({ state: "visible" });
+  const saveProfile = () =>
+    content
+      .locator("#provider-dialog")
+      .getByRole("button", { name: /^(Save|保存)$/ })
+      .click();
+  if ((await toolCalling.getAttribute("aria-checked")) === "true") await toolCalling.click();
+  await saveProfile();
+  await content.locator("#provider-dialog").waitFor({ state: "hidden" });
+  await content.locator("#plan-mode[disabled]").waitFor({ state: "attached", timeout: 5000 });
+  const modeBeforeBlocked = await content.locator("#ask-mode").getAttribute("aria-pressed");
+  await prompt.fill("/plan");
+  const blockedItem = await content
+    .locator("#slash-option-plan")
+    .getAttribute("aria-disabled")
+    .catch(() => null);
+  await prompt.press("Enter");
+  const blockedNotice = await content
+    .locator("#status")
+    .evaluate((el) => el.textContent ?? "")
+    .catch(() => "");
+  const planAfterBlocked = await content.locator("#plan-mode").getAttribute("aria-pressed");
+  check(
+    "/plan without tool calling explains why and keeps the mode",
+    blockedItem === "true" &&
+      /\/plan.*(not available|不可用)/.test(blockedNotice) &&
+      planAfterBlocked === "false" &&
+      (await content.locator("#ask-mode").getAttribute("aria-pressed")) === modeBeforeBlocked &&
+      (await articleCount()) === 0,
+    `${blockedNotice.slice(0, 100)} item=${blockedItem}`,
+  );
+  // Restore the profile so the run ends in the configured state.
+  await content.locator("#open-config").click();
+  await content.locator("#provider-dialog").waitFor({ state: "visible" });
+  if ((await toolCalling.getAttribute("aria-checked")) !== "true") await toolCalling.click();
+  await saveProfile();
+  await content.locator("#provider-dialog").waitFor({ state: "hidden" });
 
   clearInterval(consentWatch);
 } catch (error) {
