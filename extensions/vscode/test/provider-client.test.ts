@@ -166,3 +166,96 @@ describe("ProviderClient usage", () => {
     expect(result.usage).toBeUndefined();
   });
 });
+
+describe("ProviderClient per-profile idle timeout", () => {
+  async function silentServer(): Promise<{ baseUrl: string; destroy: () => void }> {
+    const sockets = new Set<import("node:net").Socket>();
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    return {
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      destroy: () => {
+        for (const socket of sockets) socket.destroy();
+      },
+    };
+  }
+
+  async function slowServer(gapMs: number): Promise<string> {
+    const server = createServer((socket) => {
+      socket.once("data", () => {
+        socket.write(
+          "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+        );
+        const chunks = [
+          'data: {"choices":[{"delta":{"content":"a"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"b"}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        ];
+        let index = 0;
+        const tick = () => {
+          const chunk = chunks[index++];
+          if (chunk === undefined) return void socket.end();
+          socket.write(chunk);
+          setTimeout(tick, gapMs);
+        };
+        // Cold start: the first byte comes only after one gap, like a local model loading.
+        setTimeout(tick, gapMs);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    return `http://127.0.0.1:${port}/v1`;
+  }
+
+  it("uses the profile's idleTimeoutSeconds instead of the 30 s default", async () => {
+    const silent = await silentServer();
+    const started = Date.now();
+    // Default constructor = 30 s; only the profile's 0.2 s can end this within the test window.
+    const turn = await new ProviderClient().stream(
+      {
+        protocolId: "openai-chat-completions",
+        baseUrl: silent.baseUrl,
+        modelId: "m",
+        idleTimeoutSeconds: 0.2,
+      },
+      "key",
+      [{ role: "user", content: "hi" }],
+      undefined,
+      new AbortController().signal,
+      () => undefined,
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(turn.completed).toBe(false);
+    expect(turn.stopped).toBe(false);
+    expect(turn.error).toBe("Provider stopped responding (idle timeout).");
+    silent.destroy();
+  });
+
+  it("a larger profile value keeps a slow cold-starting stream alive", async () => {
+    const baseUrl = await slowServer(150);
+    const config = { protocolId: "openai-chat-completions" as const, baseUrl, modelId: "m" };
+    const run = (extra: { idleTimeoutSeconds?: number }) =>
+      new ProviderClient(80).stream(
+        { ...config, ...extra },
+        "key",
+        [{ role: "user", content: "hi" }],
+        undefined,
+        new AbortController().signal,
+        () => undefined,
+      );
+    // Without the field the (injected) default applies and the 150 ms gap trips it…
+    const fallback = await run({});
+    expect(fallback.error).toBe("Provider stopped responding (idle timeout).");
+    // …with the profile's 0.6 s the same stream completes.
+    const turn = await run({ idleTimeoutSeconds: 0.6 });
+    expect(turn.error).toBeUndefined();
+    expect(turn.content).toBe("ab");
+    expect(turn.completed).toBe(true);
+  });
+});

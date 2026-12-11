@@ -9,9 +9,11 @@ import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
+import { parseIdleTimeoutInput } from "../../idle-timeout";
 import type { Strings } from "../../localization";
 import type { ProviderDraft, ProviderConfig } from "../../types";
 import { post, type State } from "../main";
+import { IdleTimeoutField } from "./IdleTimeoutField";
 import { McpSettings } from "./McpSettings";
 import { SkillsSettings } from "./SkillsSettings";
 import { sessionUsageSuffix, UsageTotalLine } from "./Usage";
@@ -89,6 +91,8 @@ interface ProviderForm {
   modelId: string;
   reasoningEffort: "off" | "low" | "medium" | "high";
   temperature: string;
+  /** Raw text of the idle-timeout field; "" = default. */
+  idleTimeout: string;
   toolCalling: boolean;
 }
 
@@ -101,6 +105,8 @@ function formFrom(profile: ProviderConfig | undefined): ProviderForm {
     modelId: profile?.modelId ?? "",
     reasoningEffort: profile?.reasoningEffort ?? "off",
     temperature: profile?.temperature !== undefined ? String(profile.temperature) : "",
+    idleTimeout:
+      profile?.idleTimeoutSeconds !== undefined ? String(profile.idleTimeoutSeconds) : "",
     toolCalling: Boolean(profile?.toolCalling),
   };
 }
@@ -108,6 +114,8 @@ function formFrom(profile: ProviderConfig | undefined): ProviderForm {
 function draftFrom(form: ProviderForm, saveAsNew: boolean): ProviderDraft {
   const id = saveAsNew ? undefined : form.id;
   const temperature = Number(form.temperature);
+  // The field blocks submission while invalid, so only a valid value (or blank) reaches here.
+  const idle = parseIdleTimeoutInput(form.idleTimeout);
   return {
     ...(id ? { id } : {}),
     name: form.name.trim() || form.modelId.trim() || "Model",
@@ -116,6 +124,7 @@ function draftFrom(form: ProviderForm, saveAsNew: boolean): ProviderDraft {
     modelId: form.modelId,
     reasoningEffort: form.reasoningEffort,
     ...(form.temperature !== "" && !Number.isNaN(temperature) ? { temperature } : {}),
+    ...(idle.ok && idle.value !== undefined ? { idleTimeoutSeconds: idle.value } : {}),
     toolCalling: form.toolCalling,
   };
 }
@@ -359,6 +368,11 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
             />
           </Field>
         </div>
+        <IdleTimeoutField
+          value={form.idleTimeout}
+          onChange={(idleTimeout) => setForm({ ...form, idleTimeout })}
+          labels={labels}
+        />
         <label className="flex items-center gap-2 text-[12.5px]">
           <Checkbox
             id="tool-calling"

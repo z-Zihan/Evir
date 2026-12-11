@@ -108,6 +108,39 @@ describe("ProviderStore", () => {
     expect(store.list()).toHaveLength(1);
   });
 
+  it("persists idleTimeoutSeconds with the profile metadata (globalState), not with the key", async () => {
+    const fixture = contextFixture();
+    const store = new ProviderStore(fixture.context);
+    await store.whenReady();
+    const profile = await store.save({ ...validConfig, idleTimeoutSeconds: 120 }, "secret-value");
+    expect(profile.idleTimeoutSeconds).toBe(120);
+    const saved = fixture.global.get("evir.provider.profiles") as {
+      profiles: Array<{ idleTimeoutSeconds?: number }>;
+    };
+    expect(saved.profiles[0]?.idleTimeoutSeconds).toBe(120);
+    expect(fixture.secrets.get(`evir.provider.apiKey.${profile.id}`)).toBe("secret-value");
+    // A reload sees the same value.
+    const reloaded = new ProviderStore(fixture.context);
+    await reloaded.whenReady();
+    expect(reloaded.getConfig()?.idleTimeoutSeconds).toBe(120);
+    await expect(store.save({ ...validConfig, idleTimeoutSeconds: 4 }, "")).rejects.toThrow(
+      /idleTimeoutSeconds/,
+    );
+  });
+
+  it("loads profiles saved before idleTimeoutSeconds existed without the field", async () => {
+    const fixture = contextFixture();
+    fixture.global.set("evir.provider.profiles", {
+      version: 2,
+      activeId: "p1",
+      profiles: [{ id: "p1", ...validConfig, reasoningEffort: "off" }],
+    });
+    const store = new ProviderStore(fixture.context);
+    await store.whenReady();
+    expect(store.getLoadError()).toBeUndefined();
+    expect(store.getConfig()?.idleTimeoutSeconds).toBeUndefined();
+  });
+
   it("migrates the legacy single configuration and its key on first load", async () => {
     const fixture = contextFixture();
     fixture.global.set("evir.provider.config", {
