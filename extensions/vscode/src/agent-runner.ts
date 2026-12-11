@@ -70,7 +70,7 @@ export interface AgentRunnerRunOptions {
   mode?: ConversationMode;
   /** Explicit auto-approve switches; defaults to the preset for `permission`. */
   autoApprove?: AutoApprovePolicy;
-  config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId">;
+  config: Pick<ProviderConfig, "protocolId" | "baseUrl" | "modelId" | "idleTimeoutSeconds">;
   apiKey: string;
   history: Array<{ role: "user" | "assistant" | "tool"; content: string }>;
   workspaceNames: string[];
