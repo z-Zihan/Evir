@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.12.0
+
+Per-profile idle timeout (#85), a local-date fix for the Markdown export, and slash commands covered end to end in the real-model self-test (#86).
+
+### Per-profile idle timeout
+
+Each model profile has an optional **Idle timeout (seconds)** field in the model dialog: the longest wait between two streamed events before the call is aborted. Whole numbers from **5 to 600**; leave it blank for the default of **30 seconds**, so profiles saved before this release behave exactly as before. Raise it for local models that are slow to cold-start. An invalid value blocks Save with a hint. The value is stored with the rest of the profile in global state; the API key stays in SecretStorage. English and Chinese strings.
+
+### Fixes
+
+- **Export date in UTC** (since 0.10.0): the Markdown export's heading (`# <title> — YYYY-MM-DD`) and the suggested file name took the date from the UTC timestamp, so in 0.11.0 exporting between 00:00 and 08:00 in UTC+8 wrote yesterday's date. The date is now formatted in local time. The full timestamps in the metadata line and the footer stay ISO/UTC (they carry the `Z`).
+
+### QA
+
+- Unit tests: idle-timeout parsing and range (`idle-timeout.test.ts`), the provider client's per-profile idle abort, profile storage of the new field, and a local-date regression test for the export pinned to Asia/Shanghai and America/Los_Angeles.
+- `selftest-real.mjs` (real VS Code + real model): new slash-command scenario, run end to end — `/plan` and `/agent` switch the mode without sending, `/plan <text>` is sent as a normal message, `/export` writes the file through the save dialog with today's local date, `/new` opens an empty draft, clicking `/help` runs it, and `/plan` without tool calling explains why it is unavailable — 41/41 in English, Chinese and light theme.
+
 ## 0.11.0
 
 Token usage (#80) and slash commands in the composer (#82), plus two lifecycle fixes in the view provider.
