@@ -208,3 +208,38 @@ describe("MessageScrollerHandle", () => {
     expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("MessageScroller follow frame", () => {
+  it("does not yank a reader who scrolls up between the follow request and its frame", async () => {
+    const { scroller, scrollTo, rerender } = renderScroller("0");
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+
+    // Hold animation frames so the reader's scroll can land in the gap,
+    // exactly as a browser dispatches scroll events before rAF callbacks.
+    const frames: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    try {
+      // A stream delta arrives while following: a follow frame is queued.
+      rerender(
+        <MessageScroller streamKey="1" className="messages-area">
+          <p>message-child</p>
+        </MessageScroller>,
+      );
+      expect(frames).toHaveLength(1);
+
+      // Before that frame runs, the reader jumps to the top and detaches.
+      pinLayout(scroller, { scrollTop: 0, scrollHeight: 2000, clientHeight: 400 });
+      fireEvent.scroll(scroller);
+      expect(screen.getByRole("button", { name: "chat.jumpToLatest" })).toBeTruthy();
+
+      for (const frame of frames.splice(0)) frame(0);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "chat.jumpToLatest" })).toBeTruthy();
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+});

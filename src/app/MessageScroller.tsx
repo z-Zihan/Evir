@@ -64,28 +64,38 @@ export const MessageScroller = forwardRef<MessageScrollerHandle, MessageScroller
     const attachedRef = useRef(true);
     const lastScrollTopRef = useRef(0);
 
-    const scrollToBottom = useCallback((force = false) => {
-      if (!force && !attachedRef.current) return;
-      attachedRef.current = true;
-      setAttached(true);
-      // Pretend the previous position was above us so the programmatic
-      // scroll's own events can never read as "user scrolled up" and detach.
-      lastScrollTopRef.current = 0;
+    // The follow decision is taken when the scroll is requested, but the
+    // scroll itself runs one frame later. A reader who scrolls up inside that
+    // gap has detached by the time the frame runs (the browser dispatches
+    // scroll events before animation-frame callbacks), so the frame must
+    // re-check follow and stand down instead of yanking the reader back down.
+    const scrollToBottomOnNextFrame = useCallback((behavior: ScrollBehavior) => {
       requestAnimationFrame(() => {
+        if (!attachedRef.current) return;
         const element = scrollRef.current;
-        element?.scrollTo({ top: element.scrollHeight, behavior: "auto" });
+        element?.scrollTo({ top: element.scrollHeight, behavior });
       });
     }, []);
+
+    const scrollToBottom = useCallback(
+      (force = false) => {
+        if (!force && !attachedRef.current) return;
+        attachedRef.current = true;
+        setAttached(true);
+        // Pretend the previous position was above us so the programmatic
+        // scroll's own events can never read as "user scrolled up" and detach.
+        lastScrollTopRef.current = 0;
+        scrollToBottomOnNextFrame("auto");
+      },
+      [scrollToBottomOnNextFrame],
+    );
 
     const jumpToLatest = useCallback(() => {
       attachedRef.current = true;
       setAttached(true);
       lastScrollTopRef.current = 0;
-      requestAnimationFrame(() => {
-        const element = scrollRef.current;
-        element?.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-      });
-    }, []);
+      scrollToBottomOnNextFrame("smooth");
+    }, [scrollToBottomOnNextFrame]);
 
     useImperativeHandle(ref, () => ({ scrollToBottom }), [scrollToBottom]);
 
