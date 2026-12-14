@@ -15,6 +15,8 @@
  *   9. Slash commands: /plan and /agent switch mode, "/plan <text>" is a real message, /export
  *      writes the file through the save dialog, /new opens an empty draft, clicking /help in the
  *      menu runs it, and /plan without tool calling explains why it is unavailable
+ *  10. Idle timeout: "4" shows the inline error and blocks Save/Test (dialog stays open, stored
+ *      value unchanged); "60" saves and round-trips; the original value is restored
  *
  * Every check prints PASS/FAIL; the exit code is non-zero on any FAIL.
  */
@@ -671,6 +673,138 @@ try {
   if ((await toolCalling.getAttribute("aria-checked")) !== "true") await toolCalling.click();
   await saveProfile();
   await content.locator("#provider-dialog").waitFor({ state: "hidden" });
+
+  // ───── 10. Idle timeout: an invalid value blocks Save (and Test); a valid one round-trips
+  // The browser's native validity bubble cannot be read from automation, so "blocked" is proven
+  // by the dialog staying open and the stored value staying unchanged, plus the input's own
+  // `validity` / `validationMessage` (what the bubble shows).
+  const dialog = content.locator("#provider-dialog");
+  const idleInput = content.locator("#idle-timeout");
+  const openProfile = async () => {
+    await content.locator("#open-config").click();
+    await dialog.waitFor({ state: "visible" });
+  };
+  const closeProfile = async () => {
+    await content.locator("#cancel-config").click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  /** Every editable field of the form (no API key: it is never echoed back). */
+  const profileSnapshot = () =>
+    dialog.evaluate((root) =>
+      JSON.stringify({
+        fields: [...root.querySelectorAll("input:not([type=password]), select")].map((el) => [
+          el.id,
+          el.value,
+        ]),
+        toolCalling: root.querySelector("#tool-calling")?.getAttribute("aria-checked"),
+      }),
+    );
+  await openProfile();
+  const originalIdle = await idleInput.inputValue();
+  const originalProfile = await profileSnapshot();
+
+  // a. "4" (below 5): inline error, Save blocked, Test blocked.
+  await idleInput.fill("4");
+  const invalidState = await idleInput.evaluate((el) => ({
+    ariaInvalid: el.getAttribute("aria-invalid"),
+    customError: el.validity.customError,
+    valid: el.validity.valid,
+    message: el.validationMessage,
+    hint: document.querySelector("#idle-timeout-hint")?.textContent ?? "",
+    hintDanger: document.querySelector("#idle-timeout-hint")?.classList.contains("text-danger"),
+  }));
+  const invalidText = /5.{0,4}600/;
+  check(
+    "idle timeout “4” shows the inline error and marks the input invalid",
+    invalidState.ariaInvalid === "true" &&
+      invalidState.hintDanger === true &&
+      invalidText.test(invalidState.hint),
+    JSON.stringify({ ...invalidState, message: undefined }),
+  );
+  check(
+    "idle timeout “4” fails the input's validity check (validationMessage = inline error)",
+    invalidState.customError &&
+      !invalidState.valid &&
+      invalidState.message === invalidState.hint &&
+      invalidText.test(invalidState.message),
+    invalidState.message.slice(0, 80),
+  );
+  const statusBefore = await content
+    .locator("#status")
+    .evaluate((el) => el.textContent ?? "")
+    .catch(() => "");
+  await content.locator("#test-provider").click();
+  const testSeen = [];
+  for (let i = 0; i < 6; i += 1) {
+    await page.waitForTimeout(500);
+    testSeen.push(
+      await content
+        .locator("#status")
+        .evaluate((el) => el.textContent ?? "")
+        .catch(() => ""),
+    );
+  }
+  const testPattern = /Testing|正在测试|succeeded|成功|failed|失败/i;
+  check(
+    "Test connection is blocked while the idle timeout is invalid",
+    testSeen.every((s) => s === statusBefore || !testPattern.test(s)),
+    testSeen.at(-1)?.slice(0, 80) ?? "",
+  );
+  await saveProfile();
+  await page.waitForTimeout(2000); // a successful save closes the dialog well within this
+  const stillOpen = await dialog.isVisible();
+  const focusedOnIdle = await idleInput.evaluate((el) => document.activeElement === el);
+  check(
+    "Save is blocked with “4”: the dialog stays open on the invalid field",
+    stillOpen && focusedOnIdle && (await idleInput.inputValue()) === "4",
+    `open=${stillOpen} focused=${focusedOnIdle}`,
+  );
+  await shot("10-idle-invalid");
+  await closeProfile();
+  await openProfile();
+  const afterBlocked = await idleInput.inputValue();
+  check(
+    "reopened after the blocked save: the stored idle timeout is unchanged",
+    afterBlocked !== "4" && afterBlocked === originalIdle,
+    `value=${JSON.stringify(afterBlocked)} original=${JSON.stringify(originalIdle)}`,
+  );
+
+  // b. "60": valid → saves, closes, and is shown on reopening.
+  await idleInput.fill("60");
+  const validNow = await idleInput.evaluate(
+    (el) => el.validity.valid && el.getAttribute("aria-invalid") === null,
+  );
+  await saveProfile();
+  const closedOnSave = await dialog
+    .waitFor({ state: "hidden", timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  check("idle timeout “60” is valid and Save closes the dialog", validNow && closedOnSave);
+  if (!closedOnSave) await closeProfile();
+  await openProfile();
+  const saved60 = await idleInput.inputValue();
+  check(
+    "reopened: the idle timeout shows 60",
+    saved60 === "60",
+    `value=${JSON.stringify(saved60)}`,
+  );
+
+  // c. Restore the original value so the run leaves the profile as it found it.
+  await idleInput.fill(originalIdle);
+  await saveProfile();
+  const restoredClosed = await dialog
+    .waitFor({ state: "hidden", timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!restoredClosed) await closeProfile();
+  await openProfile();
+  const restoredProfile = await profileSnapshot();
+  await closeProfile();
+  check(
+    "idle timeout restored: the profile matches its state before the check",
+    restoredClosed && restoredProfile === originalProfile,
+    restoredProfile === originalProfile ? `idle=${JSON.stringify(originalIdle)}` : restoredProfile,
+  );
 
   clearInterval(consentWatch);
 } catch (error) {

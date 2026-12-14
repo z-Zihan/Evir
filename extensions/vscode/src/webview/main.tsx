@@ -10,6 +10,7 @@ import { EMPTY_TOTALS } from "../usage";
 import type { ConversationMode, HostMessage, PermissionLevel, WebviewMessage } from "../types";
 import { ChatView } from "./ui/ChatView";
 import { ProviderDialog, SessionsDialog, SettingsDialog, openDialog } from "./ui/Dialogs";
+import { openProviderConfig } from "./ui/open-provider-config";
 
 declare global {
   interface Window {
@@ -101,8 +102,9 @@ function App() {
   const newSession = useCallback(() => post({ type: "new-session" }), []);
   const selectSession = useCallback((id: string) => post({ type: "select-session", id }), []);
   // Dialogs are still plain <dialog> elements owned by the host-driven forms (migrated next);
-  // opening them is a DOM concern, not a host message.
-  const openConfig = useCallback(() => openDialog("provider-dialog"), []);
+  // opening them is a DOM concern, not a host message. The provider dialog is reopened through
+  // `open-config` so its form reloads the stored profile instead of a cancelled draft.
+  const openConfig = useCallback(() => openProviderConfig(), []);
   const openSettings = useCallback(() => openDialog("settings-dialog"), []);
 
   const actions = useMemo(
