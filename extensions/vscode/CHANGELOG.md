@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.1
+
+A fix for the model dialog (#89), found by the real-host self-test.
+
+### Fixes
+
+- **Model dialog reopened with a cancelled draft**: opening the dialog from the header's **Configure** link or the model picker's **Manage…** only showed it again, so after Cancel / ✕ / Esc the next open still showed the unsaved values as if they were stored — and the abandoned edit was written along with the next Save. Both entry points now go through the same path as the host, which reloads the form from the stored active profile, and after a save the host sends the new state before closing the dialog, so reopening right away shows what was just saved.
+
+### QA
+
+- Unit tests: `provider-config-open.test.ts` covers the UI entry points dispatching the reload path for the active profile and the state-before-notice order after a save.
+- `selftest-real.mjs` (real VS Code + real model): new idle-timeout scenario — an invalid value ("4") shows the inline error, blocks Save and **Test connection**, and is not stored after Cancel + reopen; a valid value saves and round-trips; the original value is then restored and the whole form compared with its starting state — 41 → 49 checks.
+
 ## 0.12.0
 
 Per-profile idle timeout (#85), a local-date fix for the Markdown export, and slash commands covered end to end in the real-model self-test (#86).
