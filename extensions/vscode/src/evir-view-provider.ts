@@ -614,7 +614,9 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
       if (message.type === "configure") {
         await this.providerStore.whenReady();
-        const profile = await this.providerStore.save(message.config, message.apiKey);
+        const profile = await this.providerStore.save(message.config, message.apiKey, {
+          keyFrom: message.keyFrom,
+        });
         await this.providerStore.selectProfile(profile.id);
         // State first, then the notice that closes the dialog: reopening right after a save then
         // reloads the profile just saved, never the previous one.
