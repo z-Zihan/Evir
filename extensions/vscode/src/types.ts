@@ -72,6 +72,8 @@ const configureMessageSchema = z.object({
   type: z.literal("configure"),
   config: providerDraftSchema,
   apiKey: z.string().max(4096),
+  /** "Save as new": the profile the form was copied from; a blank key keeps that profile's key. */
+  keyFrom: z.string().min(1).max(64).optional(),
 });
 
 export const webviewMessageSchema = z.discriminatedUnion("type", [

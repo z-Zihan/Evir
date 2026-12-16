@@ -216,7 +216,13 @@ export function ProviderDialog({ state, labels }: { state: State; labels: String
   }, []);
   const submit = (saveAsNew: boolean) => {
     if (!formRef.current?.reportValidity()) return;
-    post({ type: "configure", config: draftFrom(form, saveAsNew), apiKey });
+    post({
+      type: "configure",
+      config: draftFrom(form, saveAsNew),
+      apiKey,
+      // A copy with the key field left blank keeps the source profile's key (as the hint says).
+      ...(saveAsNew && form.id ? { keyFrom: form.id } : {}),
+    });
     setApiKey("");
   };
   const pick = (profile: ProviderConfig | undefined) => {

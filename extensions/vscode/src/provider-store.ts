@@ -130,8 +130,16 @@ export class ProviderStore {
     await this.persist();
   }
 
-  /** Creates a profile (draft without id) or updates the one with the same id. */
-  async save(draft: ProviderDraftInput, apiKey: string): Promise<ProviderProfile> {
+  /**
+   * Creates a profile (draft without id) or updates the one with the same id. A blank `apiKey`
+   * keeps the saved key; for a new profile copied from another one ("Save as new"), `keyFrom`
+   * names that profile so a blank key field keeps ITS key instead of leaving the copy keyless.
+   */
+  async save(
+    draft: ProviderDraftInput,
+    apiKey: string,
+    { keyFrom }: { keyFrom?: string | undefined } = {},
+  ): Promise<ProviderProfile> {
     const id = draft.id && this.has(draft.id) ? draft.id : `p-${crypto.randomUUID().slice(0, 8)}`;
     const parsed = providerProfileSchema.safeParse({ ...draft, id });
     if (!parsed.success) {
@@ -151,6 +159,9 @@ export class ProviderStore {
     }
     if (apiKey.trim()) {
       await this.context.secrets.store(secretKeyFor(id), apiKey.trim());
+    } else if (index < 0 && keyFrom && keyFrom !== id && this.has(keyFrom)) {
+      const inherited = await this.context.secrets.get(secretKeyFor(keyFrom));
+      if (inherited) await this.context.secrets.store(secretKeyFor(id), inherited);
     }
     await this.persist();
     return profile;

@@ -17,6 +17,9 @@
  *      menu runs it, and /plan without tool calling explains why it is unavailable
  *  10. Idle timeout: "4" shows the inline error and blocks Save/Test (dialog stays open, stored
  *      value unchanged); "60" saves and round-trips; the original value is restored
+ *  11. Provider dialog's other entries: ✕ and Esc discard an unsaved value; "Save as new" makes a
+ *      separate profile (form values, saved key kept, original unchanged); editing a non-active
+ *      profile and cancelling leaves its stored values; the copy is deleted, the original restored
  *
  * Every check prints PASS/FAIL; the exit code is non-zero on any FAIL.
  */
@@ -805,6 +808,167 @@ try {
     restoredClosed && restoredProfile === originalProfile,
     restoredProfile === originalProfile ? `idle=${JSON.stringify(originalIdle)}` : restoredProfile,
   );
+
+  // ───── 11. The other ways in and out of the provider dialog (✕, Esc, Save as new, editing a
+  // profile that is not the active one). Each step starts from the stored profile and ends there.
+  const DRAFT_IDLE = "100"; // valid (5–600) and different from anything stored here
+  const idleOf = (snapshot) =>
+    JSON.parse(snapshot).fields.find(([id]) => id === "idle-timeout")?.[1] ?? null;
+  /** The profiles as the model picker lists them (same order as the store), and the active one. */
+  const pickerProfiles = () =>
+    content.locator("#model").evaluate((el) => ({
+      ids: [...el.options].map((o) => o.value).filter((v) => v !== "__manage__"),
+      active: el.value,
+    }));
+  /** Runs "Test connection" with the key field left blank and returns the outcome text. */
+  const testConnectionWithSavedKey = async () => {
+    await content.locator("html").evaluate(() => {
+      const w = /** @type {any} */ (window);
+      w.__evirStatusObserver?.disconnect();
+      w.__evirStatusLog = [];
+      w.__evirStatusObserver = new MutationObserver(() => {
+        const t = document.querySelector("#status")?.textContent ?? "";
+        if (w.__evirStatusLog.at(-1) !== t) w.__evirStatusLog.push(t);
+      });
+      w.__evirStatusObserver.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+    });
+    await content.locator("#test-provider").click();
+    const outcome = /succeeded|failed|成功|失败|Configure a provider|请先配置/i;
+    let log = [];
+    for (let i = 0; i < 60 && !log.some((t) => outcome.test(t)); i += 1) {
+      await page.waitForTimeout(500);
+      log = await content.locator("html").evaluate(() => window.__evirStatusLog ?? []);
+    }
+    await content.locator("html").evaluate(() => window.__evirStatusObserver?.disconnect());
+    return log.find((t) => outcome.test(t)) ?? log.at(-1) ?? "";
+  };
+  const chips = content.locator("#profile-chips > *");
+  const editChip = async (index) => {
+    await chips
+      .nth(index)
+      .getByRole("button", { name: /^(Configure provider|配置模型服务)$/ })
+      .click();
+  };
+
+  // a. ✕ discards an unsaved (valid) value: reopening shows the stored one.
+  await openProfile();
+  await idleInput.fill(DRAFT_IDLE);
+  await content.locator("#close-config").click();
+  await dialog.waitFor({ state: "hidden" });
+  await openProfile();
+  const afterX = await profileSnapshot();
+  check(
+    "✕ discards the draft: reopened dialog shows the stored profile",
+    afterX === originalProfile,
+    `idle=${JSON.stringify(idleOf(afterX))} stored=${JSON.stringify(originalIdle)}`,
+  );
+
+  // b. Esc: same. (Focus is in the dialog, as after typing.)
+  await idleInput.fill(DRAFT_IDLE);
+  await idleInput.press("Escape");
+  const closedByEsc = await dialog
+    .waitFor({ state: "hidden", timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!closedByEsc) await closeProfile();
+  await openProfile();
+  const afterEsc = await profileSnapshot();
+  check(
+    "Esc closes the dialog and discards the draft: reopened dialog shows the stored profile",
+    closedByEsc && afterEsc === originalProfile,
+    `closed=${closedByEsc} idle=${JSON.stringify(idleOf(afterEsc))}`,
+  );
+
+  // c. Save as new: one field changed (idle timeout) → a separate new profile with that value,
+  // the original untouched. The key field stays blank ("Leave blank to keep the saved key").
+  const before11 = await pickerProfiles();
+  await idleInput.fill(DRAFT_IDLE);
+  const expectedCopy = await profileSnapshot();
+  await content.locator("#save-as-new").click();
+  const closedOnSaveAsNew = await dialog
+    .waitFor({ state: "hidden", timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!closedOnSaveAsNew) await closeProfile();
+  await page.waitForTimeout(500);
+  const after11 = await pickerProfiles();
+  const originalId = before11.active;
+  const copyId = after11.ids.find((id) => !before11.ids.includes(id));
+  check(
+    "Save as new creates a separate profile (the original stays in the list)",
+    closedOnSaveAsNew &&
+      before11.ids.length === 1 &&
+      after11.ids.length === 2 &&
+      after11.ids.includes(originalId) &&
+      Boolean(copyId),
+    JSON.stringify({ before: before11, after: after11 }),
+  );
+  await openProfile(); // the active profile = the one just saved
+  const copySnapshot = await profileSnapshot();
+  check(
+    "the new profile holds the form's values (idle timeout = 100)",
+    after11.active === copyId && copySnapshot === expectedCopy && idleOf(copySnapshot) === "100",
+    `active=${after11.active === copyId ? "copy" : after11.active} idle=${JSON.stringify(idleOf(copySnapshot))}`,
+  );
+  const copyTest = await testConnectionWithSavedKey();
+  check(
+    "the new profile keeps the saved key (Test connection with the key field blank)",
+    /succeeded|成功/i.test(copyTest),
+    copyTest.slice(0, 100),
+  );
+  await editChip(0); // the original, now NOT the active profile (edited through the host)
+  await page.waitForTimeout(500);
+  const originalAfterCopy = await profileSnapshot();
+  check(
+    "Save as new leaves the original profile unchanged",
+    originalAfterCopy === originalProfile,
+    `idle=${JSON.stringify(idleOf(originalAfterCopy))}`,
+  );
+
+  // d. Edit the non-active profile, change it, Cancel → reopen it: its stored values are back.
+  await idleInput.fill(DRAFT_IDLE);
+  await closeProfile();
+  await openProfile();
+  const reopenedActive = await profileSnapshot(); // header entry = active (the copy)
+  await editChip(0);
+  await page.waitForTimeout(500);
+  const reopenedOriginal = await profileSnapshot();
+  check(
+    "editing a non-active profile then Cancel: reopening it shows its stored values",
+    reopenedActive === copySnapshot && reopenedOriginal === originalProfile,
+    `active idle=${JSON.stringify(idleOf(reopenedActive))} original idle=${JSON.stringify(idleOf(reopenedOriginal))}`,
+  );
+  await closeProfile();
+
+  // e. Restore: the original active again, the copy deleted (two-step delete in the chip), so
+  // the run ends with exactly the profile it had before this section.
+  await content.locator("#model").selectOption(originalId);
+  await page.waitForTimeout(500);
+  await openProfile();
+  const copyChip = chips.nth(1).getByRole("button", { name: /^(Delete|删除)$/ });
+  await copyChip.click();
+  await copyChip.click();
+  await page.waitForTimeout(1000);
+  await closeProfile();
+  const restored11 = await pickerProfiles();
+  await openProfile();
+  const restoredSnapshot11 = await profileSnapshot();
+  const restoredTest = await testConnectionWithSavedKey();
+  await closeProfile();
+  check(
+    "restored: only the original profile is left, active, unchanged, with its key",
+    restored11.ids.length === 1 &&
+      restored11.ids[0] === originalId &&
+      restored11.active === originalId &&
+      restoredSnapshot11 === originalProfile &&
+      /succeeded|成功/i.test(restoredTest),
+    `${JSON.stringify(restored11.ids.map((id) => (id === originalId ? "original" : id)))} test=${restoredTest.slice(0, 60)}`,
+  );
+  await shot("11-provider-entries");
 
   clearInterval(consentWatch);
 } catch (error) {

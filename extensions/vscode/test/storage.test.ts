@@ -58,6 +58,26 @@ describe("extension input validation", () => {
       webviewMessageSchema.safeParse({ type: "approve", requestId: "not-a-uuid" }).success,
     ).toBe(false);
   });
+
+  it("carries the source profile of a “Save as new” through the configure message", () => {
+    const parsed = webviewMessageSchema.safeParse({
+      type: "configure",
+      config: validConfig,
+      apiKey: "",
+      keyFrom: "p-1234abcd",
+    });
+    expect(parsed.success && parsed.data.type === "configure" && parsed.data.keyFrom).toBe(
+      "p-1234abcd",
+    );
+    expect(
+      webviewMessageSchema.safeParse({
+        type: "configure",
+        config: validConfig,
+        apiKey: "",
+        keyFrom: "",
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe("ProviderStore", () => {
@@ -106,6 +126,38 @@ describe("ProviderStore", () => {
     await store.save({ ...validConfig, id: profile.id, modelId: "new-model" }, "");
     expect(await store.getApiKey()).toBe("secret-value");
     expect(store.list()).toHaveLength(1);
+  });
+
+  it("“Save as new” with a blank key field gives the copy the source profile's key", async () => {
+    const fixture = contextFixture();
+    const store = new ProviderStore(fixture.context);
+    await store.whenReady();
+    const source = await store.save(validConfig, "secret-value");
+    const copy = await store.save({ ...validConfig, idleTimeoutSeconds: 100 }, "", {
+      keyFrom: source.id,
+    });
+    expect(copy.id).not.toBe(source.id);
+    expect(store.list()).toHaveLength(2);
+    expect(await store.getApiKey(copy.id)).toBe("secret-value");
+    expect(await store.getApiKey(source.id)).toBe("secret-value");
+    expect(store.get(source.id)?.idleTimeoutSeconds).toBeUndefined();
+    // Independent afterwards: deleting the copy does not touch the source's key.
+    await store.deleteProfile(copy.id);
+    expect(await store.getApiKey(source.id)).toBe("secret-value");
+  });
+
+  it("a key typed for the copy wins over the source's; keyFrom never overwrites an existing profile's key", async () => {
+    const fixture = contextFixture();
+    const store = new ProviderStore(fixture.context);
+    await store.whenReady();
+    const a = await store.save({ ...validConfig, name: "a" }, "key-a");
+    const b = await store.save({ ...validConfig, name: "b" }, "key-b");
+    const typed = await store.save({ ...validConfig, name: "c" }, "key-c", { keyFrom: a.id });
+    expect(await store.getApiKey(typed.id)).toBe("key-c");
+    await store.save({ ...validConfig, id: b.id, name: "b2" }, "", { keyFrom: a.id });
+    expect(await store.getApiKey(b.id)).toBe("key-b");
+    const orphan = await store.save({ ...validConfig, name: "d" }, "", { keyFrom: "p-missing" });
+    expect(await store.getApiKey(orphan.id)).toBeUndefined();
   });
 
   it("persists idleTimeoutSeconds with the profile metadata (globalState), not with the key", async () => {
