@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.2
+
+A fix for **Save as new** in the model dialog (#91), plus real-host checks for the dialog's remaining entry points.
+
+### Fixes
+
+- **Save as new dropped the saved key**: the key field says to leave it blank to keep the saved key, but **Save as new** with a blank key field created the new profile without a key — and, being just saved, it became the active profile, so **Test connection** and every send failed with "Configure a provider before sending a message". The new profile now keeps the key already saved for the profile it was copied from. A key typed into the field still wins, and an existing profile's key is never overwritten this way.
+
+### QA
+
+- Unit tests: `storage.test.ts` covers the source profile travelling with the configure message, a blank key field giving the copy the source's key, and a typed key winning without touching an existing profile's key.
+- `selftest-real.mjs` (real VS Code + real model): new checks for the dialog's remaining entry points — ✕ and Esc discard an unsaved edit (reopening shows the stored profile); **Save as new** creates a separate profile with the form's values, keeps the saved key (**Test connection** passes with the key field blank) and leaves the original unchanged; editing a non-active profile from the profile list and cancelling leaves its stored values; the copy is then deleted and the original restored as the active profile — 49 → 57 checks.
+
 ## 0.12.1
 
 A fix for the model dialog (#89), found by the real-host self-test.
