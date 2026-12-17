@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.3
+
+A fix for `apply_patch` (#93): patched files are now written to disk, plus diagnostics for the real-model "fix a bug" self-test.
+
+### Fixes
+
+- **Patched files never reached the disk**: when the model edited a file with `apply_patch`, the tool reported success but only changed VS Code's in-memory document (shown as unsaved); the file on disk was unchanged, so running the tests, git and reading the file again all saw the old content. The patched file is now written straight to disk, the same as a whole-file write; an editor that has the file open with no unsaved changes reloads it automatically.
+
+### QA
+
+- Unit tests: `vscode-storage-adapter.test.ts` — the vscode mock's `applyEdit` now behaves like the real one (dirty document, no disk write); new cases for the bytes on disk, CRLF files, and the shared `apply_patch` / `write_file` bridge (a non-matching patch, missing/extra arguments and a CRLF/LF mismatch reach the model as errors and leave the file intact). `selftest-fix-diagnostics.test.ts` covers the failure classifier, call pairing, summaries, diff, redaction and the recorder.
+- `selftest-real.mjs` (real VS Code + real model): the "Agent fixes a bug" scenario now prints failure diagnostics — the file diff, the tool calls and what they returned, and the reason for the verdict — and allows at most one visible retry, only when the model's behaviour is at fault (the summary line says `[retries=N]`). A write tool that reports success while the disk is unchanged is classified as a product defect and is never retried.
+- Real VS Code host test (`test/host`): `apply_patch` on a closed file, on a file open in an editor, a CRLF mismatch, and `write_file`, each read back from disk with `node:fs`.
+
 ## 0.12.2
 
 A fix for **Save as new** in the model dialog (#91), plus real-host checks for the dialog's remaining entry points.
