@@ -7,7 +7,13 @@
  *   1. configure a provider (openai-compatible, tool calling on) and test the connection
  *   2. Ask mode answers without touching the workspace; the usage line shows real token counts
  *   3. Agent reads the project and explains it — tool cards render, no raw <tool_call> text
- *   4. Agent fixes a real bug end to end (read → edit → run tests) behind the approval card
+ *   4. Agent fixes a real bug end to end (read → edit → run tests) behind the approval card.
+ *      Model traffic goes through a local pass-through recorder (scripts/selftest-fix-diagnostics
+ *      .mjs; the key is forwarded, never stored or printed), so every attempt prints its write /
+ *      command calls, and a failure prints the file diff, other changed files and which case
+ *      (a)–(d) it was. One retry, printed as RETRY and counted in the summary, is allowed only
+ *      for model behaviour (no edit, wrong fix, error the model saw) — never when a write tool
+ *      reported success and the disk disagrees (product defect).
  *   5. "Analyse my project" produces an actual analysis (not an apology)
  *   6. Stop interrupts a running agent
  *   7. Conversations: rename, history switch, new draft, delete with confirmation, empty draft not deletable
@@ -32,6 +38,16 @@ process.on("unhandledRejection", (error) => {
   process.exit(3);
 });
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  changedFiles,
+  classifyFix,
+  lineDiff,
+  redact,
+  snapshotTree,
+  startModelRecorder,
+  summarizeCall,
+  toolCallsSince,
+} from "./selftest-fix-diagnostics.mjs";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,6 +68,12 @@ if (!apiKey) {
   console.error("EVIR_SELFTEST_API_KEY is required");
   process.exit(2);
 }
+
+// Pass-through recorder in front of the real provider (see scenario 4). The profile is configured
+// with its local URL; requests, streams and status codes are forwarded unchanged.
+const recorder = await startModelRecorder(baseUrl);
+const say = (line) => process.stdout.write(`${redact(line, [apiKey])}\n`);
+say(`model traffic: local pass-through recorder ${recorder.baseUrl} → ${recorder.upstreamHost}`);
 
 const extensionPath = path.resolve(new URL("..", import.meta.url).pathname);
 const executablePath =
@@ -96,6 +118,8 @@ await writeFile(
 );
 
 const results = [];
+/** Visible retries (scenario 4): printed as RETRY and repeated in the summary line. */
+const retries = [];
 const check = (name, ok, detail = "") => {
   results.push({ name, ok, detail });
   process.stdout.write(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}\n`);
@@ -139,7 +163,7 @@ const sendAndWait = async (text, { timeout = 180_000 } = {}) => {
     .catch(() => undefined);
 };
 /** Handle the approval card: approve writes, keep asking for commands per the ask-each policy. */
-const approvals = { writes: 0, commands: 0 };
+const approvals = { writes: 0, commands: 0, cards: [] };
 const drainApprovals = async (timeout = 240_000, { denyCommands = false } = {}) => {
   // Wait for the run to start before polling, otherwise "Stop not visible" ends the drain at once.
   await content
@@ -168,6 +192,7 @@ const drainApprovals = async (timeout = 240_000, { denyCommands = false } = {}) 
     if (await card.count()) {
       const text = await card.evaluate((el) => el.textContent ?? "");
       const isCommand = /Run in the selected workspace/.test(text);
+      approvals.cards.push(text.replace(/\s+/g, " ").trim().slice(0, 160));
       const deny = denyCommands && isCommand;
       await card
         .getByRole("button", { name: deny ? /Deny|拒绝/ : /Allow|Approve|允许|批准/ })
@@ -213,7 +238,7 @@ try {
   // ───── 1. configure the provider + test connection
   await content.locator("#profile-name").fill("GLM");
   await content.locator("#protocol").selectOption("openai-compatible-chat");
-  await content.locator("#base-url").fill(baseUrl);
+  await content.locator("#base-url").fill(recorder.baseUrl);
   await content.locator("#model-input").fill(model);
   await content.locator("#api-key").fill(apiKey);
   const toolCalling = content.getByRole("checkbox", { name: /tool|工具/ });
@@ -294,27 +319,92 @@ try {
   await shot("03-agent-read");
 
   // ───── 4. Agent fixes the real bug behind the approval card
-  const before = await readFile(path.join(workspace, "src/inventory.js"), "utf8");
-  const sendPromise = sendAndWait(
+  const FIXTURE = "src/inventory.js";
+  const fixturePath = path.join(workspace, FIXTURE);
+  const before = await readFile(fixturePath, "utf8");
+  const treeBefore = await snapshotTree(workspace);
+  const runFixtureTests = () =>
+    new Promise((resolve) => {
+      import("node:child_process").then(({ execFile }) =>
+        execFile("npm", ["test"], { cwd: workspace }, (error, stdout, stderr) =>
+          resolve({ ok: !error, stdout, stderr }),
+        ),
+      );
+    });
+  const fixPrompts = [
     "npm test fails. Find the bug in src/inventory.js, fix it, and run the tests again. Keep the change minimal.",
-  );
-  await drainApprovals();
-  await sendPromise;
-  const after = await readFile(path.join(workspace, "src/inventory.js"), "utf8");
-  check("agent edited the file", before !== after);
+    // Retry (model behaviour only): name the file and the function, ask for the edit explicitly.
+    "npm test still fails (it expects 10 units). Edit src/inventory.js: totalUnits must return the sum of every item's qty. Change the file with a write tool, then run npm test.",
+  ];
+  let after = before;
+  let testRun = { ok: false, stdout: "", stderr: "" };
+  let fixAttempts = 0;
+  for (;;) {
+    fixAttempts += 1;
+    const requestsFrom = recorder.requests.length;
+    const cardsFrom = approvals.cards.length;
+    const sendPromise = sendAndWait(fixPrompts[fixAttempts - 1]);
+    await drainApprovals();
+    await sendPromise;
+    after = await readFile(fixturePath, "utf8");
+    testRun = await runFixtureTests();
+    const calls = toolCallsSince(recorder.requests, requestsFrom);
+    const otherChanges = changedFiles(treeBefore, await snapshotTree(workspace), FIXTURE);
+    const verdict = classifyFix({
+      before,
+      after,
+      testOk: testRun.ok,
+      calls,
+      relPath: FIXTURE,
+      otherChanges,
+    });
+    const relevant = calls.filter((c) =>
+      ["write_file", "apply_patch", "create_directory", "restore_snapshot", "run_command"].includes(
+        c.name,
+      ),
+    );
+    say(
+      `  [fix attempt ${fixAttempts}] ${verdict.label}; ${calls.length} tool call(s), ${relevant.length} write/command`,
+    );
+    for (const call of relevant) say(`    ${summarizeCall(call)}`);
+    if (verdict.ok) break;
+    // Failure diagnostics: enough to tell (a)–(d) apart without rerunning.
+    say(`  [fix diagnostics] ${FIXTURE} before → after:`);
+    for (const line of lineDiff(before, after).split("\n")) say(`    ${line}`);
+    say(`  [fix diagnostics] other files changed: ${otherChanges.join(", ") || "none"}`);
+    say(
+      `  [fix diagnostics] approval cards: ${
+        approvals.cards
+          .slice(cardsFrom)
+          .map((c) => JSON.stringify(c))
+          .join(" | ") || "none"
+      }`,
+    );
+    say(
+      `  [fix diagnostics] all tool calls: ${calls.map((c) => c.name).join(", ") || "none recorded"} (${recorder.requests.length - requestsFrom} model request(s))`,
+    );
+    say(
+      `  [fix diagnostics] npm test: ${(testRun.stderr || testRun.stdout).trim().split("\n").slice(-2).join(" / ")}`,
+    );
+    if (verdict.product || fixAttempts >= fixPrompts.length) break;
+    retries.push(`agent fix attempt ${fixAttempts}: ${verdict.label}`);
+    say(
+      `RETRY  agent fixes the bug — attempt ${fixAttempts} ended with ${verdict.label}; asking once more`,
+    );
+  }
+  const attemptNote =
+    fixAttempts > 1 ? ` (attempt ${fixAttempts}, after ${fixAttempts - 1} retry)` : "";
+  check("agent edited the file", before !== after, attemptNote.trim());
   check(
     "approval card was used for the write",
     approvals.writes >= 1,
     `writes=${approvals.writes} commands=${approvals.commands}`,
   );
-  const testRun = await new Promise((resolve) => {
-    import("node:child_process").then(({ execFile }) =>
-      execFile("npm", ["test"], { cwd: workspace }, (error, stdout) =>
-        resolve({ ok: !error, stdout }),
-      ),
-    );
-  });
-  check("tests pass after the fix", testRun.ok, testRun.stdout.trim().split("\n").pop());
+  check(
+    "tests pass after the fix",
+    testRun.ok,
+    `${testRun.stdout.trim().split("\n").pop()}${attemptNote}`,
+  );
   text = await transcript();
   check(
     "agent reports the fix without raw tool text",
@@ -976,12 +1066,13 @@ try {
   await shot("crash");
 } finally {
   await app.close().catch(() => undefined);
+  await recorder.close();
   if (!KEEP) await rm(userDataPath, { recursive: true, force: true });
   if (!KEEP) await rm(workspace, { recursive: true, force: true }).catch(() => undefined);
 }
 
 const failed = results.filter((r) => !r.ok);
 console.log(
-  `\n${results.length - failed.length}/${results.length} passed${LANG ? ` [lang=${LANG}]` : ""}${THEME ? ` [theme=${THEME}]` : ""}`,
+  `\n${results.length - failed.length}/${results.length} passed${LANG ? ` [lang=${LANG}]` : ""}${THEME ? ` [theme=${THEME}]` : ""}${retries.length ? ` [retries=${retries.length}: ${redact(retries.join("; "), [apiKey])}]` : " [retries=0]"}`,
 );
 if (failed.length) process.exitCode = 1;
