@@ -7,8 +7,10 @@ const join = path.join.bind(path);
 
 // In-memory vscode.fs double. Enough surface for VSCodeWorkspaceStorage: workspace.fs.{readFile,
 // writeFile, readDirectory, stat, createDirectory, delete}, workspace.fs, Uri.joinPath/file,
-// WorkspaceEdit/Range/Position (applyEdit writes the replacement), File Type flags.
+// WorkspaceEdit/Range/Position, File Type flags. `applyEdit` behaves like the real one: it edits an
+// in-memory document (left dirty), NOT the file on disk — so a patch that relies on it is caught.
 const disk = new Map<string, Uint8Array>();
+const dirtyDocuments = new Map<string, string>();
 const dirs = new Set<string>();
 let workspaceFolders: Array<{ uri: { fsPath: string }; name: string }> = [];
 const FILE = 1,
@@ -101,7 +103,7 @@ vi.mock("vscode", () => {
       applyEdit: (edit: {
         edits: Array<{ uri: { fsPath: string }; text: string }>;
       }): Promise<boolean> => {
-        for (const e of edit.edits) disk.set(norm(e.uri.fsPath), Buffer.from(e.text, "utf8"));
+        for (const e of edit.edits) dirtyDocuments.set(norm(e.uri.fsPath), e.text);
         return Promise.resolve(true);
       },
     },
@@ -119,6 +121,7 @@ function setFolders(...paths: string[]) {
 
 beforeEach(() => {
   disk.clear();
+  dirtyDocuments.clear();
   dirs.clear();
   setFolders(ROOT);
   dirs.add(ROOT);
@@ -154,6 +157,32 @@ describe("VSCodeWorkspaceStorage", () => {
     await storage.writeFile(`${ROOT}/b.ts`, "x");
     await storage.applyPatch(`${ROOT}/b.ts`, "x", "$& $1 $$");
     expect(await storage.readFile(`${ROOT}/b.ts`)).toBe("$& $1 $$");
+  });
+
+  it("applyPatch writes the patched bytes to disk, not only an in-memory (dirty) document", async () => {
+    // Regression: the patch went through workspace.applyEdit, which never saves. The tool said
+    // "patched" while `npm test` still read the old file (selftest 「Agent 修 bug」 flake).
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await storage.writeFile(`${ROOT}/inv.js`, "return inventory.items.length;\n");
+    await storage.applyPatch(
+      `${ROOT}/inv.js`,
+      "inventory.items.length",
+      "inventory.items.reduce((sum, item) => sum + item.qty, 0)",
+    );
+    expect(Buffer.from(disk.get(`${ROOT}/inv.js`)!).toString("utf8")).toBe(
+      "return inventory.items.reduce((sum, item) => sum + item.qty, 0);\n",
+    );
+    expect(dirtyDocuments.size).toBe(0);
+  });
+
+  it("applyPatch keeps CRLF files intact and refuses an LF-only old_content instead of faking success", async () => {
+    const storage = new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+    await storage.writeFile(`${ROOT}/crlf.js`, "a {\r\n  b;\r\n}\r\n");
+    await expect(storage.applyPatch(`${ROOT}/crlf.js`, "{\n  b;", "{\n  c;")).rejects.toThrow(
+      /old_content not found/,
+    );
+    await storage.applyPatch(`${ROOT}/crlf.js`, "b;", "c;");
+    expect(await storage.readFile(`${ROOT}/crlf.js`)).toBe("a {\r\n  c;\r\n}\r\n");
   });
 
   it("searchFiles matches names case-insensitively, skips VCS/build dirs, caps at depth 5 / 200", async () => {
@@ -256,5 +285,65 @@ describe("VSCodeWorkspaceStorage", () => {
     } finally {
       await rm(realRoot, { recursive: true, force: true });
     }
+  });
+});
+
+// The approved write call end to end through the shared tool bridge (LOCAL_FILE_TOOLS + ToolExecutor
+// on this adapter): a bad or non-matching call must reach the model as an error, never as "patched".
+const { createSharedToolRuntime } = await import("../src/shared-tools");
+describe("shared apply_patch / write_file through the extension bridge", () => {
+  const bridge = () =>
+    createSharedToolRuntime({
+      permission: "ask-each",
+      snapshotsRoot: { fsPath: SNAP } as never,
+      runId: "run-bridge",
+    });
+  const SOURCE = "export function totalUnits(inv) {\n  return inv.items.length;\n}\n";
+  const onDisk = (p: string) => Buffer.from(disk.get(p) ?? new Uint8Array()).toString("utf8");
+  const call = (name: string, args: Record<string, unknown>) => {
+    const tool = bridge().tools.find((t) => t.name === name)!;
+    return tool.execute(args, new AbortController().signal).then(
+      (output) => ({ output, threw: false }),
+      (error: unknown) => ({ output: String(error), threw: true }),
+    );
+  };
+
+  it("a valid patch says patched and changes the bytes; write_file the same", async () => {
+    disk.set(`${ROOT}/src/inventory.js`, Buffer.from(SOURCE, "utf8"));
+    const patched = await call("apply_patch", {
+      path: "src/inventory.js",
+      old_content: "inv.items.length",
+      new_content: "inv.items.reduce((s, i) => s + i.qty, 0)",
+    });
+    expect(patched.output).toMatch(/^patched /);
+    expect(onDisk(`${ROOT}/src/inventory.js`)).toContain("reduce((s, i) => s + i.qty, 0)");
+    const wrote = await call("write_file", { path: "src/inventory.js", content: SOURCE });
+    expect(wrote.output).toMatch(/^wrote \d+ bytes/);
+    expect(onDisk(`${ROOT}/src/inventory.js`)).toBe(SOURCE);
+  });
+
+  it.each([
+    [
+      "old_content absent from the file",
+      { old_content: "items.size", new_content: "x" },
+      /old_content not found/,
+    ],
+    ["a missing argument", { new_content: "x" }, /expected string|Required|invalid/i],
+    [
+      "an extra argument",
+      { old_content: "items", new_content: "x", line: 2 },
+      /unrecognized|line/i,
+    ],
+    [
+      "a CRLF/LF mismatch",
+      { old_content: "{\r\n  return", new_content: "{\n  return 0" },
+      /old_content not found/,
+    ],
+  ])("%s: the model gets the error, the file is untouched", async (_label, extra, pattern) => {
+    disk.set(`${ROOT}/src/inventory.js`, Buffer.from(SOURCE, "utf8"));
+    const result = await call("apply_patch", { path: "src/inventory.js", ...extra });
+    expect(result.output).not.toMatch(/^patched /);
+    expect(result.output).toMatch(pattern);
+    expect(onDisk(`${ROOT}/src/inventory.js`)).toBe(SOURCE);
   });
 });
