@@ -231,13 +231,10 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
       throw new Error("old_content not found in file — patch cannot be applied");
     }
     const patched = current.replace(oldContent, () => newContent); // first occurrence; `$` in newContent is literal
-    const edit = new vscode.WorkspaceEdit();
-    edit.replace(
-      uri,
-      new vscode.Range(new vscode.Position(0, 0), new vscode.Position(Number.MAX_SAFE_INTEGER, 0)),
-      patched,
-    );
-    await vscode.workspace.applyEdit(edit);
+    // Write the bytes, like writeFile and the Rust side. `workspace.applyEdit` only edits VS Code's
+    // in-memory document and leaves it dirty: the tool said "patched" while the file on disk (what
+    // `npm test`, git and the snapshot seal read) was unchanged. An open, clean editor reloads.
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(patched, "utf8"));
   }
 
   async runCommand(
