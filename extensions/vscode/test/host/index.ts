@@ -110,4 +110,69 @@ async function sharedWriteToolsReachDisk(): Promise<void> {
   assert.equal(await fs.readFile(written, "utf8"), fixed, "write_file changed the file on disk");
 
   await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+  await dirtyEditorBlocksWrites(dir, tool, signal, source);
+}
+
+type ToolLookup = (name: string) => {
+  execute(args: unknown, signal: AbortSignal): Promise<string>;
+};
+
+/**
+ * A file open with UNSAVED changes must not be written behind the editor's back. Observed in this
+ * host before the fix: the tool said "patched"/"wrote", the disk changed, the dirty document kept
+ * the user's text (diverged), and `document.save()` then failed with "File Modified Since".
+ * Now: the tool reports an error, disk and document are untouched; after the user saves, the
+ * retry succeeds and the editor follows the disk. The dirty file sits in a NON-active tab.
+ */
+async function dirtyEditorBlocksWrites(
+  dir: string,
+  tool: ToolLookup,
+  signal: AbortSignal,
+  source: string,
+): Promise<void> {
+  for (const name of ["apply_patch", "write_file"]) {
+    const file = path.join(dir, `dirty-${name}.js`);
+    await fs.writeFile(file, source);
+    const uri = vscode.Uri.file(file);
+    const document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(uri, new vscode.Position(0, 0), "// user edit\n");
+    assert.ok(await vscode.workspace.applyEdit(edit), "user edit applied");
+    const userText = `// user edit\n${source}`;
+    assert.equal(document.isDirty, true, "document is dirty before the tool call");
+    // Another file becomes the active editor: the dirty one is only in a background tab.
+    const other = path.join(dir, `active-${name}.js`);
+    await fs.writeFile(other, "// active\n");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(other), {
+      preview: false,
+    });
+    assert.notEqual(vscode.window.activeTextEditor?.document.uri.fsPath, file);
+
+    const args =
+      name === "apply_patch"
+        ? { path: file, old_content: "return items.length;", new_content: "return 42;" }
+        : { path: file, content: "// written by agent\n" };
+    const refused = await tool(name)
+      .execute(args, signal)
+      .catch((error: unknown) => String(error));
+    assert.match(refused, /has unsaved changes in the editor\. Save or revert them, then retry\./);
+    assert.equal(await fs.readFile(file, "utf8"), source, `${name}: disk untouched while dirty`);
+    assert.equal(document.isDirty, true, `${name}: document still dirty`);
+    assert.equal(document.getText(), userText, `${name}: user's unsaved text kept`);
+
+    assert.equal(await document.save(), true, "user saves");
+    const ok = await tool(name).execute(args, signal);
+    assert.match(ok, name === "apply_patch" ? /^patched / : /^wrote \d+ bytes/);
+    const expected =
+      name === "apply_patch"
+        ? userText.replace("return items.length;", "return 42;")
+        : args.content;
+    assert.equal(await fs.readFile(file, "utf8"), expected, `${name}: retry reached disk`);
+    for (let i = 0; i < 40 && document.getText() !== expected; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(document.getText(), expected, `${name}: clean editor reloaded from disk`);
+    assert.equal(document.isDirty, false, `${name}: document clean after the retry`);
+  }
+  await vscode.commands.executeCommand("workbench.action.closeAllEditors");
 }

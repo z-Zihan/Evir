@@ -13,6 +13,14 @@ const disk = new Map<string, Uint8Array>();
 const dirtyDocuments = new Map<string, string>();
 const dirs = new Set<string>();
 let workspaceFolders: Array<{ uri: { fsPath: string }; name: string }> = [];
+// Documents open in editor tabs (vscode.workspace.textDocuments). `activeTextEditor` is set to a
+// different document in the tests, so the adapter must not rely on the active editor.
+interface OpenDoc {
+  uri: { fsPath: string; scheme: string };
+  isDirty: boolean;
+}
+let openDocuments: OpenDoc[] = [];
+let activeTextEditor: { document: OpenDoc } | undefined;
 const FILE = 1,
   DIR = 2,
   SYMLINK = 64;
@@ -95,10 +103,18 @@ vi.mock("vscode", () => {
         this.edits.push({ uri, text });
       }
     },
+    window: {
+      get activeTextEditor() {
+        return activeTextEditor;
+      },
+    },
     workspace: {
       fs,
       get workspaceFolders() {
         return workspaceFolders;
+      },
+      get textDocuments() {
+        return openDocuments;
       },
       applyEdit: (edit: {
         edits: Array<{ uri: { fsPath: string }; text: string }>;
@@ -123,6 +139,8 @@ beforeEach(() => {
   disk.clear();
   dirtyDocuments.clear();
   dirs.clear();
+  openDocuments = [];
+  activeTextEditor = undefined;
   setFolders(ROOT);
   dirs.add(ROOT);
 });
@@ -288,6 +306,76 @@ describe("VSCodeWorkspaceStorage", () => {
   });
 });
 
+const openDoc = (fsPath: string, isDirty: boolean, scheme = "file"): OpenDoc => {
+  const doc = { uri: { fsPath, scheme }, isDirty };
+  openDocuments.push(doc);
+  return doc;
+};
+const bytesOf = (p: string) => Buffer.from(disk.get(p) ?? new Uint8Array()).toString("utf8");
+const UNSAVED = /src\/x\.ts has unsaved changes in the editor\. Save or revert them, then retry\./;
+
+describe("VSCodeWorkspaceStorage with documents open in the editor", () => {
+  const storage = () => new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+  const X = `${ROOT}/src/x.ts`;
+
+  it("a dirty document: applyPatch and writeFile refuse and leave the disk untouched", async () => {
+    disk.set(X, Buffer.from("const a = 1;\n", "utf8"));
+    openDoc(X, true);
+    await expect(storage().applyPatch(X, "const a = 1;", "const a = 2;")).rejects.toThrow(UNSAVED);
+    await expect(storage().writeFile(X, "replaced")).rejects.toThrow(UNSAVED);
+    expect(bytesOf(X)).toBe("const a = 1;\n");
+  });
+
+  it("a dirty document in a non-active tab still counts", async () => {
+    disk.set(X, Buffer.from("const a = 1;\n", "utf8"));
+    openDoc(X, true);
+    activeTextEditor = { document: openDoc(`${ROOT}/other.ts`, false) };
+    await expect(storage().applyPatch(X, "const a = 1;", "const a = 2;")).rejects.toThrow(UNSAVED);
+    expect(bytesOf(X)).toBe("const a = 1;\n");
+  });
+
+  it("an open but clean document is written as before (the editor reloads from disk)", async () => {
+    disk.set(X, Buffer.from("const a = 1;\n", "utf8"));
+    openDoc(X, false);
+    await storage().applyPatch(X, "const a = 1;", "const a = 2;");
+    expect(bytesOf(X)).toBe("const a = 2;\n");
+    await storage().writeFile(X, "replaced");
+    expect(bytesOf(X)).toBe("replaced");
+  });
+
+  it("a file that is not open, or other dirty documents, do not block the write", async () => {
+    disk.set(X, Buffer.from("const a = 1;\n", "utf8"));
+    openDoc(`${ROOT}/src/y.ts`, true);
+    openDoc(X, true, "untitled"); // an untitled buffer is not the file on disk
+    await storage().applyPatch(X, "const a = 1;", "const a = 2;");
+    expect(bytesOf(X)).toBe("const a = 2;\n");
+  });
+
+  it("after the user saves (document clean again), the same write succeeds", async () => {
+    disk.set(X, Buffer.from("const a = 1;\n", "utf8"));
+    const doc = openDoc(X, true);
+    await expect(storage().writeFile(X, "agent")).rejects.toThrow(UNSAVED);
+    doc.isDirty = false;
+    await storage().writeFile(X, "agent");
+    expect(bytesOf(X)).toBe("agent");
+  });
+
+  it("createSnapshot and restoreSnapshot refuse while the target is dirty", async () => {
+    disk.set(X, Buffer.from("before", "utf8"));
+    const s = storage();
+    const snap = await s.createSnapshot(X, "run-d");
+    await s.writeFile(X, "after");
+    await s.sealSnapshot(snap.snapshot_id, "run-d", X);
+    const doc = openDoc(X, true);
+    await expect(s.restoreSnapshot(snap.snapshot_id, "run-d", X)).rejects.toThrow(UNSAVED);
+    expect(bytesOf(X)).toBe("after");
+    await expect(s.createSnapshot(X, "run-e")).rejects.toThrow(UNSAVED);
+    doc.isDirty = false;
+    expect(await s.restoreSnapshot(snap.snapshot_id, "run-d", X)).toBe(true);
+    expect(bytesOf(X)).toBe("before");
+  });
+});
+
 // The approved write call end to end through the shared tool bridge (LOCAL_FILE_TOOLS + ToolExecutor
 // on this adapter): a bad or non-matching call must reach the model as an error, never as "patched".
 const { createSharedToolRuntime } = await import("../src/shared-tools");
@@ -346,4 +434,35 @@ describe("shared apply_patch / write_file through the extension bridge", () => {
     expect(result.output).toMatch(pattern);
     expect(onDisk(`${ROOT}/src/inventory.js`)).toBe(SOURCE);
   });
+
+  it.each([
+    ["apply_patch", { old_content: "inv.items.length", new_content: "0" }, /^patched /],
+    ["write_file", { content: "replaced" }, /^wrote \d+ bytes/],
+  ])(
+    "%s on a file with unsaved editor changes: the model gets the error, not success",
+    async (name, extra, success) => {
+      const file = `${ROOT}/src/inventory.js`;
+      disk.set(file, Buffer.from(SOURCE, "utf8"));
+      const doc = openDoc(file, true);
+      const shared = createSharedToolRuntime({
+        permission: "ask-each",
+        snapshotsRoot: { fsPath: SNAP } as never,
+        runId: "run-dirty",
+      });
+      const tool = shared.tools.find((t) => t.name === name)!;
+      const args = { path: "src/inventory.js", ...extra };
+      const run = () =>
+        tool.execute(args, new AbortController().signal).catch((e: unknown) => String(e));
+      const refused = await run();
+      expect(refused).not.toMatch(success);
+      expect(refused).toMatch(/src\/inventory\.js has unsaved changes in the editor/);
+      expect(onDisk(file)).toBe(SOURCE);
+      // No snapshot was taken of the pre-save bytes, so a later restore cannot drop saved edits.
+      expect(shared.runtime.agentRun?.snapshots).toHaveLength(0);
+      // The user saves; the retry succeeds and reaches disk.
+      doc.isDirty = false;
+      expect(await run()).toMatch(success);
+      expect(onDisk(file)).not.toBe(SOURCE);
+    },
+  );
 });
