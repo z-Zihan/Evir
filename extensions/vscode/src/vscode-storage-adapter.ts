@@ -130,16 +130,35 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
     return vscode.Uri.file(resolved);
   }
 
+  /**
+   * Refuse to write a file that is open in ANY editor tab (active or not) with unsaved changes.
+   * Writing the bytes anyway (verified in the real host) leaves the dirty document on the user's
+   * text, so disk and editor diverge; the user's next save then fails "File Modified Since" or,
+   * if they choose Overwrite, silently drops the agent's change — while the tool said success.
+   * Open-and-clean documents are fine: VS Code reloads them from disk.
+   */
+  private assertNoUnsavedEditor(uri: vscode.Uri): void {
+    const target = path.resolve(uri.fsPath);
+    const dirty = vscode.workspace.textDocuments.some(
+      (doc) => doc.isDirty && doc.uri.scheme === "file" && path.resolve(doc.uri.fsPath) === target,
+    );
+    if (!dirty) return;
+    const root = VSCodeWorkspaceStorage.authorizedRoots()
+      .map((r) => path.resolve(r))
+      .find((r) => target === r || target.startsWith(r + path.sep));
+    const shown = root ? path.relative(root, target) || path.basename(target) : target;
+    throw new Error(`${shown} has unsaved changes in the editor. Save or revert them, then retry.`);
+  }
+
   async readFile(filePath: string): Promise<string> {
     const bytes = await vscode.workspace.fs.readFile(this.assertAuthorized(filePath));
     return Buffer.from(bytes).toString("utf8");
   }
 
   async writeFile(filePath: string, content: string): Promise<void> {
-    await vscode.workspace.fs.writeFile(
-      this.assertAuthorized(filePath),
-      Buffer.from(content, "utf8"),
-    );
+    const uri = this.assertAuthorized(filePath);
+    this.assertNoUnsavedEditor(uri);
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"));
   }
 
   async listDir(dirPath: string): Promise<FileInfo[]> {
@@ -226,6 +245,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
 
   async applyPatch(filePath: string, oldContent: string, newContent: string): Promise<void> {
     const uri = this.assertAuthorized(filePath);
+    this.assertNoUnsavedEditor(uri);
     const current = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
     if (!current.includes(oldContent)) {
       throw new Error("old_content not found in file — patch cannot be applied");
@@ -347,6 +367,10 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
 
   async createSnapshot(filePath: string, runId: string): Promise<SnapshotResult> {
     const target = this.assertAuthorized(filePath);
+    // The shared write tools snapshot BEFORE applyPatch/writeFile. A snapshot taken while the
+    // editor is dirty would be reused after the user saves and retries, so its "before" would be
+    // the pre-save bytes and restoring it would also drop the user's saved edits. Refuse here too.
+    this.assertNoUnsavedEditor(target);
     const dir = this.snapshotDir(runId);
     const snapshotId = createHash("sha256")
       .update(`${runId}:${target.fsPath}:${Date.now()}`)
@@ -418,6 +442,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
     if (path.resolve(meta.filePath) !== path.resolve(target.fsPath)) {
       throw new Error("snapshot target does not match requested file");
     }
+    this.assertNoUnsavedEditor(target); // restore writes or deletes the target, same divergence
     const currentHash = await this.hashFile(target);
     if (meta.postHash !== null && currentHash !== meta.postHash) {
       throw new Error(
