@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.4
+
+A fix for agent writes to files with unsaved changes in the editor (#95).
+
+### Fixes
+
+- **Agent writes clobbered unsaved editor changes**: when the target file was open in an editor with unsaved changes, `apply_patch` and `write_file` reported success and wrote the disk, but the editor kept the user's text — the disk had the agent's version and the editor the user's, so the next save failed with "file has been modified": Overwrite dropped the agent's change, Revert dropped the user's. These writes now leave the disk untouched and report to the model "<file> has unsaved changes in the editor. Save or revert them, then retry."
+- **Snapshots**: `create_snapshot` and `restore_snapshot` refuse the same way for such a file, so a later restore can no longer overwrite edits the user has since saved.
+- Files open with no unsaved changes, and files that are not open, behave as before.
+
+### QA
+
+- Unit tests: `vscode-storage-adapter.test.ts` — 8 new cases: a dirty document, a dirty document in a non-active tab, a clean open document, a file that is not open (or other dirty documents), saving and retrying, snapshots, and the shared `apply_patch` / `write_file` bridge reporting the refusal to the model.
+- Real VS Code host test (`test/host`): a dirty document makes `apply_patch` and `write_file` refuse and leave the disk and the user's unsaved text untouched; after saving, the same call succeeds and the editor reloads the file from disk.
+
 ## 0.12.3
 
 A fix for `apply_patch` (#93): patched files are now written to disk, plus diagnostics for the real-model "fix a bug" self-test.
