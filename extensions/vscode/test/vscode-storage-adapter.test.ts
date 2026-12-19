@@ -1,3 +1,4 @@
+import * as nodeFs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -465,4 +466,136 @@ describe("shared apply_patch / write_file through the extension bridge", () => {
       expect(onDisk(file)).not.toBe(SOURCE);
     },
   );
+});
+
+// The same file named two ways must still be recognised as the dirty document. The adapter
+// canonicalises both sides with fs.realpath (nearest existing ancestor for a new file) and folds
+// case on darwin/win32. The in-memory disk is not on the real filesystem, so realpath is stubbed:
+// `links` maps a symlinked directory to its target, `missing` paths report ENOENT.
+describe("dirty-document check across different spellings of the same path", () => {
+  const storage = () => new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
+  const REAL = `${ROOT}/real`;
+  const LINK = `${ROOT}/link`;
+  const realPlatform = process.platform;
+  const setPlatform = (value: NodeJS.Platform) =>
+    Object.defineProperty(process, "platform", { value, configurable: true });
+  const enoent = (p: string) => Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+  let failWith: Map<string, string>;
+
+  beforeEach(() => {
+    failWith = new Map();
+    vi.spyOn(nodeFs.promises, "realpath").mockImplementation(((p: string) => {
+      const code = failWith.get(p);
+      if (code) return Promise.reject(Object.assign(new Error(code), { code }));
+      // Case-insensitive lookup only matters for the darwin/win32 cases; the canonical result keeps
+      // the spelling given, like Node's realpath on APFS (the adapter folds case itself).
+      const resolved = p === LINK || p.startsWith(`${LINK}/`) ? REAL + p.slice(LINK.length) : p;
+      const known = (q: string) =>
+        q === "/" || dirs.has(q) || disk.has(q) || [...dirs].some((d) => d.startsWith(`${q}/`));
+      return known(resolved) ? Promise.resolve(resolved) : Promise.reject(enoent(p));
+    }) as never);
+    dirs.add(REAL);
+    dirs.add("/ws");
+  });
+  afterEach(() => setPlatform(realPlatform));
+
+  it.each([
+    ["darwin" as const, true],
+    ["win32" as const, true],
+    ["linux" as const, false],
+  ])("letter case differs (%s): refused = %s", async (platform, refused) => {
+    setPlatform(platform);
+    disk.set(`${ROOT}/src/x.ts`, Buffer.from("orig", "utf8"));
+    openDoc(`${ROOT}/src/x.ts`, true);
+    const write = storage().writeFile(`${ROOT}/src/X.ts`, "agent");
+    if (refused) {
+      await expect(write).rejects.toThrow(/src\/X\.ts has unsaved changes in the editor/);
+      expect(bytesOf(`${ROOT}/src/x.ts`)).toBe("orig");
+    } else {
+      // Case-sensitive filesystem: src/X.ts is a different file, the write goes ahead.
+      await write;
+      expect(bytesOf(`${ROOT}/src/X.ts`)).toBe("agent");
+    }
+  });
+
+  it("the editor opened a differently-cased spelling (darwin): applyPatch refused", async () => {
+    setPlatform("darwin");
+    disk.set(`${ROOT}/src/x.ts`, Buffer.from("const a = 1;\n", "utf8"));
+    openDoc(`${ROOT}/SRC/x.ts`, true);
+    await expect(storage().applyPatch(`${ROOT}/src/x.ts`, "1", "2")).rejects.toThrow(UNSAVED);
+    expect(bytesOf(`${ROOT}/src/x.ts`)).toBe("const a = 1;\n");
+  });
+
+  it("the tool writes through a symlinked directory: writeFile, applyPatch, createSnapshot refused", async () => {
+    setPlatform("linux"); // no case folding: only realpath can match these
+    disk.set(`${REAL}/x.ts`, Buffer.from("const a = 1;\n", "utf8"));
+    openDoc(`${REAL}/x.ts`, true);
+    const s = storage();
+    await expect(s.writeFile(`${LINK}/x.ts`, "agent")).rejects.toThrow(/link\/x\.ts has unsaved/);
+    await expect(s.applyPatch(`${LINK}/x.ts`, "1", "2")).rejects.toThrow(/has unsaved/);
+    await expect(s.createSnapshot(`${LINK}/x.ts`, "run-l")).rejects.toThrow(/has unsaved/);
+    expect(bytesOf(`${REAL}/x.ts`)).toBe("const a = 1;\n");
+  });
+
+  it("the editor opened the file through the symlink; the tool uses the real path: refused", async () => {
+    setPlatform("linux");
+    disk.set(`${REAL}/x.ts`, Buffer.from("orig", "utf8"));
+    openDoc(`${LINK}/x.ts`, true);
+    await expect(storage().writeFile(`${REAL}/x.ts`, "agent")).rejects.toThrow(/has unsaved/);
+    expect(bytesOf(`${REAL}/x.ts`)).toBe("orig");
+  });
+
+  it("a file that does not exist yet resolves through its nearest existing ancestor", async () => {
+    setPlatform("linux");
+    // A dirty document whose file is not on disk (e.g. deleted after opening), named via the link.
+    openDoc(`${LINK}/new/deep.ts`, true);
+    await expect(storage().writeFile(`${REAL}/new/deep.ts`, "agent")).rejects.toThrow(
+      /has unsaved/,
+    );
+    expect(disk.has(`${REAL}/new/deep.ts`)).toBe(false);
+  });
+
+  it("clean or unopened files are written normally through any spelling", async () => {
+    setPlatform("darwin");
+    disk.set(`${REAL}/x.ts`, Buffer.from("orig", "utf8"));
+    openDoc(`${REAL}/x.ts`, false);
+    openDoc(`${REAL}/other.ts`, true);
+    await storage().writeFile(`${LINK}/X.ts`, "agent");
+    expect(bytesOf(`${LINK}/X.ts`)).toBe("agent");
+    await storage().writeFile(`${REAL}/fresh.ts`, "new");
+    expect(bytesOf(`${REAL}/fresh.ts`)).toBe("new");
+  });
+
+  it("realpath fails on the target: refuse with a clear error instead of skipping the check", async () => {
+    setPlatform("linux");
+    disk.set(`${REAL}/x.ts`, Buffer.from("orig", "utf8"));
+    openDoc(`${REAL}/other.ts`, true);
+    failWith.set(`${LINK}/x.ts`, "EACCES");
+    await expect(storage().writeFile(`${LINK}/x.ts`, "agent")).rejects.toThrow(
+      /Cannot check whether link\/x\.ts has unsaved changes in the editor \(EACCES\); refusing to write\./,
+    );
+    expect(bytesOf(`${REAL}/x.ts`)).toBe("orig");
+  });
+
+  it("realpath fails on a dirty document: refuse if it has the same name, ignore it otherwise", async () => {
+    setPlatform("linux");
+    disk.set(`${REAL}/x.ts`, Buffer.from("orig", "utf8"));
+    openDoc(`${ROOT}/elsewhere/y.ts`, true);
+    failWith.set(`${ROOT}/elsewhere/y.ts`, "ELOOP");
+    await storage().writeFile(`${REAL}/x.ts`, "agent");
+    expect(bytesOf(`${REAL}/x.ts`)).toBe("agent");
+
+    openDoc(`${ROOT}/elsewhere/x.ts`, true);
+    failWith.set(`${ROOT}/elsewhere/x.ts`, "ELOOP");
+    await expect(storage().writeFile(`${REAL}/x.ts`, "again")).rejects.toThrow(
+      /Cannot confirm that real\/x\.ts is not open with unsaved changes/,
+    );
+    expect(bytesOf(`${REAL}/x.ts`)).toBe("agent");
+  });
+
+  it("no dirty documents: realpath is not consulted at all", async () => {
+    openDoc(`${REAL}/x.ts`, false);
+    await storage().writeFile(`${REAL}/x.ts`, "agent");
+    expect(nodeFs.promises.realpath).not.toHaveBeenCalled();
+  });
 });

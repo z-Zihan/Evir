@@ -175,4 +175,126 @@ async function dirtyEditorBlocksWrites(
     assert.equal(document.isDirty, false, `${name}: document clean after the retry`);
   }
   await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+  await dirtyEditorPathAliases(dir, tool, signal, source);
+}
+
+interface AliasCase {
+  label: string;
+  /** The file on disk (written with node:fs, canonical spelling). */
+  real: string;
+  /** How the user's editor opened it. */
+  docPath: string;
+  /** How the tool call names it. */
+  toolPath: string;
+  skip: string | undefined;
+}
+
+/**
+ * The same file named two ways — different letter case on a case-insensitive filesystem, or
+ * through a symlinked directory — must still be recognised as the dirty document. Each case opens
+ * the file in an editor under one spelling, makes it dirty, then calls write_file with the other
+ * spelling. Observations are logged ("[path-alias]") so the pre-fix behaviour is visible in the run.
+ */
+async function dirtyEditorPathAliases(
+  dir: string,
+  tool: ToolLookup,
+  signal: AbortSignal,
+  source: string,
+): Promise<void> {
+  const base = path.join(dir, "alias");
+  const realDir = path.join(base, "real");
+  const linkDir = path.join(base, "link");
+  await fs.mkdir(realDir, { recursive: true });
+  const linkExists = await fs.lstat(linkDir).then(
+    (stat) => stat.isSymbolicLink(),
+    () => false,
+  );
+  if (!linkExists) await fs.symlink("real", linkDir, "dir");
+
+  const probe = path.join(base, "case-probe.js");
+  await fs.writeFile(probe, "");
+  const caseInsensitive = await fs.stat(path.join(base, "CASE-PROBE.js")).then(
+    () => true,
+    () => false,
+  );
+  const caseSkip = caseInsensitive
+    ? undefined
+    : "filesystem is case-sensitive: differently-cased paths are different files";
+
+  const cases: AliasCase[] = [
+    {
+      label: "case: tool upper-cases the file name",
+      real: path.join(base, "case-a.js"),
+      docPath: path.join(base, "case-a.js"),
+      toolPath: path.join(base, "CASE-A.js"),
+      skip: caseSkip,
+    },
+    {
+      label: "case: editor opened an upper-cased spelling",
+      real: path.join(base, "case-b.js"),
+      docPath: path.join(base, "CASE-B.js"),
+      toolPath: path.join(base, "case-b.js"),
+      skip: caseSkip,
+    },
+    {
+      label: "case: tool upper-cases a directory inside the workspace",
+      real: path.join(base, "case-c.js"),
+      docPath: path.join(base, "case-c.js"),
+      toolPath: path.join(dir, "ALIAS", "case-c.js"),
+      skip: caseSkip,
+    },
+    {
+      label: "symlink: tool writes through the linked directory",
+      real: path.join(realDir, "link-a.js"),
+      docPath: path.join(realDir, "link-a.js"),
+      toolPath: path.join(linkDir, "link-a.js"),
+      skip: undefined,
+    },
+    {
+      label: "symlink: editor opened the file through the linked directory",
+      real: path.join(realDir, "link-b.js"),
+      docPath: path.join(linkDir, "link-b.js"),
+      toolPath: path.join(realDir, "link-b.js"),
+      skip: undefined,
+    },
+  ];
+
+  const bypassed: string[] = [];
+  for (const c of cases) {
+    if (c.skip) {
+      console.log(`[path-alias] SKIP ${c.label}: ${c.skip}`);
+      continue;
+    }
+    await fs.writeFile(c.real, source);
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(c.docPath));
+    await vscode.window.showTextDocument(document, { preview: false });
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(document.uri, new vscode.Position(0, 0), "// user edit\n");
+    assert.ok(await vscode.workspace.applyEdit(edit), `${c.label}: user edit applied`);
+    assert.equal(document.isDirty, true, `${c.label}: document is dirty`);
+
+    const out = await tool("write_file")
+      .execute({ path: c.toolPath, content: "// written by agent\n" }, signal)
+      .then(
+        // The shared tool reports a refusal as its output text; a success reads "wrote N bytes".
+        (output) => ({ output, refused: !/^wrote \d+ bytes/.test(output) }),
+        (error: unknown) => ({ output: String(error), refused: true }),
+      );
+    const diskNow = await fs.readFile(c.real, "utf8");
+    const diskChanged = diskNow !== source;
+    console.log(
+      `[path-alias] ${c.label}: document.uri.fsPath=${path.relative(dir, document.uri.fsPath)} ` +
+        `tool=${path.relative(dir, c.toolPath)} → ${out.refused ? "REFUSED" : "WROTE"} ` +
+        `(disk ${diskChanged ? "changed" : "untouched"}): ${out.output.split("\n")[0]}`,
+    );
+    if (!out.refused || diskChanged) bypassed.push(c.label);
+    else assert.match(out.output, /has unsaved changes in the editor\. Save or revert them/);
+
+    // Drop the user's edit so the next case (and closeAllEditors) starts clean.
+    await vscode.window.showTextDocument(document, { preview: false });
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+    assert.equal(document.isDirty, false, `${c.label}: reverted`);
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+  }
+  assert.deepEqual(bypassed, [], "a dirty document must be recognised under every path spelling");
 }
