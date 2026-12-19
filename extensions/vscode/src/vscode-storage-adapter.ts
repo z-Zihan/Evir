@@ -60,6 +60,38 @@ function toUri(p: string): vscode.Uri {
   return path.isAbsolute(p) ? vscode.Uri.file(p) : vscode.Uri.file(path.resolve(p));
 }
 
+/** darwin and win32 filesystems are case-insensitive by default; fold there. */
+function foldCase(p: string): string {
+  return process.platform === "darwin" || process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+function errorCode(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * One spelling per file: realpath of the path, or — when it does not exist yet — realpath of its
+ * nearest existing ancestor joined with the missing tail; then case-folded on darwin/win32.
+ * Errors other than ENOENT propagate so callers can refuse instead of skipping the check.
+ */
+async function canonicalPath(p: string): Promise<string> {
+  let existing = path.resolve(p);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = await fs.realpath(existing);
+      return foldCase(tail.length > 0 ? path.join(real, ...tail.reverse()) : real);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const parent = path.dirname(existing);
+      if (parent === existing) throw error;
+      tail.push(path.basename(existing));
+      existing = parent;
+    }
+  }
+}
+
 export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
   private readonly active = new Set<ChildProcess>();
   constructor(private readonly snapshotsRoot: vscode.Uri) {}
@@ -137,17 +169,48 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
    * if they choose Overwrite, silently drops the agent's change — while the tool said success.
    * Open-and-clean documents are fine: VS Code reloads them from disk.
    */
-  private assertNoUnsavedEditor(uri: vscode.Uri): void {
+  private async assertNoUnsavedEditor(uri: vscode.Uri): Promise<void> {
     const target = path.resolve(uri.fsPath);
-    const dirty = vscode.workspace.textDocuments.some(
-      (doc) => doc.isDirty && doc.uri.scheme === "file" && path.resolve(doc.uri.fsPath) === target,
-    );
-    if (!dirty) return;
     const root = VSCodeWorkspaceStorage.authorizedRoots()
       .map((r) => path.resolve(r))
       .find((r) => target === r || target.startsWith(r + path.sep));
     const shown = root ? path.relative(root, target) || path.basename(target) : target;
-    throw new Error(`${shown} has unsaved changes in the editor. Save or revert them, then retry.`);
+    const dirtyDocs = vscode.workspace.textDocuments.filter(
+      (doc) => doc.isDirty && doc.uri.scheme === "file",
+    );
+    if (dirtyDocs.length === 0) return;
+    // The same file can be spelled differently by the tool call and by the editor (letter case on
+    // a case-insensitive filesystem, a symlinked directory) — verified in the real host, where
+    // VS Code keeps the document uri exactly as opened. Compare canonical forms, not strings.
+    let canonicalTarget: string;
+    try {
+      canonicalTarget = await canonicalPath(target);
+    } catch (error) {
+      throw new Error(
+        `Cannot check whether ${shown} has unsaved changes in the editor (${errorCode(error)}); refusing to write.`,
+      );
+    }
+    const unsaved = new Error(
+      `${shown} has unsaved changes in the editor. Save or revert them, then retry.`,
+    );
+    for (const doc of dirtyDocs) {
+      const docPath = path.resolve(doc.uri.fsPath);
+      if (docPath === target) throw unsaved;
+      let canonicalDoc: string;
+      try {
+        canonicalDoc = await canonicalPath(docPath);
+      } catch {
+        // Unknown identity: refuse only when it plausibly is the same file (same name), so one odd
+        // unrelated document cannot block every write.
+        if (foldCase(path.basename(docPath)) === foldCase(path.basename(target))) {
+          throw new Error(
+            `Cannot confirm that ${shown} is not open with unsaved changes in the editor (${doc.uri.fsPath}); save or revert it, then retry.`,
+          );
+        }
+        continue;
+      }
+      if (canonicalDoc === canonicalTarget) throw unsaved;
+    }
   }
 
   async readFile(filePath: string): Promise<string> {
@@ -157,7 +220,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
 
   async writeFile(filePath: string, content: string): Promise<void> {
     const uri = this.assertAuthorized(filePath);
-    this.assertNoUnsavedEditor(uri);
+    await this.assertNoUnsavedEditor(uri);
     await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"));
   }
 
@@ -245,7 +308,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
 
   async applyPatch(filePath: string, oldContent: string, newContent: string): Promise<void> {
     const uri = this.assertAuthorized(filePath);
-    this.assertNoUnsavedEditor(uri);
+    await this.assertNoUnsavedEditor(uri);
     const current = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
     if (!current.includes(oldContent)) {
       throw new Error("old_content not found in file — patch cannot be applied");
@@ -370,7 +433,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
     // The shared write tools snapshot BEFORE applyPatch/writeFile. A snapshot taken while the
     // editor is dirty would be reused after the user saves and retries, so its "before" would be
     // the pre-save bytes and restoring it would also drop the user's saved edits. Refuse here too.
-    this.assertNoUnsavedEditor(target);
+    await this.assertNoUnsavedEditor(target);
     const dir = this.snapshotDir(runId);
     const snapshotId = createHash("sha256")
       .update(`${runId}:${target.fsPath}:${Date.now()}`)
@@ -442,7 +505,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
     if (path.resolve(meta.filePath) !== path.resolve(target.fsPath)) {
       throw new Error("snapshot target does not match requested file");
     }
-    this.assertNoUnsavedEditor(target); // restore writes or deletes the target, same divergence
+    await this.assertNoUnsavedEditor(target); // restore writes or deletes the target, same divergence
     const currentHash = await this.hashFile(target);
     if (meta.postHash !== null && currentHash !== meta.postHash) {
       throw new Error(
