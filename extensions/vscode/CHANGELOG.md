@@ -8,7 +8,7 @@ A fix for the unsaved-changes check added in 0.12.4 (#97): it now recognises the
 
 - **The unsaved-changes check missed other spellings of the same path**: the 0.12.4 check that refuses agent writes to a file with unsaved changes in the editor compared paths as exact strings, so the same file spelled differently got past it — the tool reported success, the disk and the editor diverged, and the next save conflicted again. Reproduced in the real VS Code host with five spellings: different file-name letter case on the tool side and on the editor side, different letter case of a directory inside the workspace, the tool writing through a symlinked directory, and the editor having opened the file through a symlink. Paths are now compared in canonical form — the `realpath` of the file if it exists, otherwise the `realpath` of its nearest existing parent plus the remaining name, case-folded on macOS and Windows — and all five are refused.
 - **Conservative on failure**: a target path that cannot be canonicalised is refused with a clear error; a document with unsaved changes that cannot be canonicalised blocks the write only when its file name matches the target's.
-- **Known trade-off**: on a case-*sensitive* macOS volume, a write to `a.ts` is refused while `A.ts` has unsaved changes — a false refusal, never a divergence.
+- **Known trade-off**: on a case-_sensitive_ macOS volume, a write to `a.ts` is refused while `A.ts` has unsaved changes — a false refusal, never a divergence.
 
 ### QA
 
