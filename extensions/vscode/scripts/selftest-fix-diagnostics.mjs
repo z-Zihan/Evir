@@ -23,12 +23,25 @@ const WRITE_TOOLS = new Set(["write_file", "apply_patch", "create_directory", "r
 /**
  * Local HTTP server that forwards every request to `upstreamBase` and keeps the parsed
  * `messages` of chat requests in memory. Responses (SSE included) are streamed through as-is.
+ *
+ * An upstream request lives no longer than its client: when the client goes away (Stop, VS Code
+ * closed) the upstream fetch is aborted instead of being drained to the end — a long answer the
+ * model keeps generating would otherwise hold a socket open and keep the self-test process alive
+ * after its summary. `close()` aborts whatever is still in flight and drops every connection.
  */
 export async function startModelRecorder(upstreamBase) {
   const upstream = new URL(`${upstreamBase.replace(/\/+$/, "")}/`);
   const requests = [];
+  /** Upstream fetches still in flight. */
+  const inflight = new Set();
   const server = createServer((req, res) => {
     const chunks = [];
+    const upstreamAbort = new AbortController();
+    inflight.add(upstreamAbort);
+    res.on("close", () => {
+      inflight.delete(upstreamAbort);
+      if (!res.writableFinished) upstreamAbort.abort();
+    });
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", async () => {
       const body = Buffer.concat(chunks);
@@ -49,6 +62,7 @@ export async function startModelRecorder(upstreamBase) {
         const response = await fetch(target, {
           method: req.method,
           headers,
+          signal: upstreamAbort.signal,
           ...(req.method === "GET" || req.method === "HEAD" ? {} : { body }),
         });
         const out = {};
@@ -64,6 +78,8 @@ export async function startModelRecorder(upstreamBase) {
         if (response.body) for await (const chunk of response.body) res.write(chunk);
         res.end();
       } catch (error) {
+        // Aborted because the client left (or the recorder is closing): nobody to answer.
+        if (upstreamAbort.signal.aborted || res.destroyed) return;
         if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
         res.end(`selftest recorder: upstream request failed (${String(error).slice(0, 120)})`);
       }
@@ -75,8 +91,53 @@ export async function startModelRecorder(upstreamBase) {
     baseUrl: `http://127.0.0.1:${port}`,
     upstreamHost: upstream.host,
     requests,
-    close: () => new Promise((resolve) => server.close(() => resolve(undefined))),
+    /** Upstream requests still in flight (0 once every client has gone). */
+    inflight: () => inflight.size,
+    close: () =>
+      new Promise((resolve) => {
+        for (const controller of inflight) controller.abort();
+        inflight.clear();
+        server.close(() => resolve(undefined));
+        server.closeAllConnections();
+      }),
   };
+}
+
+/**
+ * Wait for `promise` at most `ms`: `{ timedOut: false, value }` or `{ timedOut: true }`.
+ * A rejection counts as settled (`error` is set). The timer never keeps the process alive.
+ */
+export async function settleWithin(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ timedOut: true }), ms);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([
+      Promise.resolve(promise).then(
+        (value) => ({ timedOut: false, value }),
+        (error) => ({ timedOut: false, error }),
+      ),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Exit with `code` once everything already written to stdout/stderr has been flushed. A release
+ * gate script must end deterministically; a stray handle must never keep it running.
+ */
+export async function exitAfterFlush(code, proc = process) {
+  const flush = (stream) =>
+    new Promise((resolve) => {
+      if (!stream || stream.destroyed || !stream.writable) return resolve(undefined);
+      stream.write("", () => resolve(undefined));
+    });
+  await Promise.all([flush(proc.stdout), flush(proc.stderr)]);
+  proc.exit(code);
 }
 
 const parseArgs = (raw) => {
