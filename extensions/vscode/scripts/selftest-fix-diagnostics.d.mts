@@ -17,8 +17,20 @@ export function startModelRecorder(upstreamBase: string): Promise<{
   baseUrl: string;
   upstreamHost: string;
   requests: RecordedRequest[];
+  inflight: () => number;
   close: () => Promise<void>;
 }>;
+export type Settled<T> =
+  { timedOut: true } | { timedOut: false; value: T } | { timedOut: false; error: unknown };
+export function settleWithin<T>(promise: Promise<T> | T, ms: number): Promise<Settled<T>>;
+export function exitAfterFlush(
+  code: number,
+  proc?: {
+    stdout?: NodeJS.WritableStream & { destroyed?: boolean; writable?: boolean };
+    stderr?: NodeJS.WritableStream & { destroyed?: boolean; writable?: boolean };
+    exit: (code: number) => void;
+  },
+): Promise<void>;
 export function toolCallsSince(requests: RecordedRequest[], fromIndex: number): RecordedCall[];
 export function classifyFix(input: {
   before: string;

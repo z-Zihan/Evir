@@ -41,8 +41,10 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import {
   changedFiles,
   classifyFix,
+  exitAfterFlush,
   lineDiff,
   redact,
+  settleWithin,
   snapshotTree,
   startModelRecorder,
   summarizeCall,
@@ -139,6 +141,8 @@ const app = await electron.launch({
   ],
   env: { ...process.env, EVIR_QA_AUTO_CONSENT: "1" },
 });
+// Taken now: once the app is closed, Playwright no longer resolves app.process().
+const electronProcess = app.process();
 
 /** Read the transcript as plain text. */
 let content;
@@ -1065,7 +1069,26 @@ try {
   check("scenario run completed", false, String(error).slice(0, 300));
   await shot("crash");
 } finally {
-  await app.close().catch(() => undefined);
+  // Teardown must always end. A VS Code that does not close is a self-test environment problem:
+  // printed, never turned into a FAIL, and its process group is killed so nothing is left behind.
+  const closed = await settleWithin(app.close(), 30_000);
+  const child = electronProcess;
+  if (closed.timedOut || closed.error) {
+    say(
+      `teardown: VS Code ${closed.timedOut ? "did not close within 30 s" : `close failed (${String(closed.error).slice(0, 160)})`} — killing its process group (self-test environment, not a check failure)`,
+    );
+  }
+  if (child.pid && child.exitCode === null && child.signalCode === null) {
+    try {
+      process.kill(-child.pid, "SIGKILL"); // Playwright starts it detached: its own group
+    } catch {
+      child.kill("SIGKILL");
+    }
+  }
+  // Upstream answers nobody is waiting for any more (e.g. the long answer of the Stop scenario)
+  // are aborted here; left alone they would keep this process running after the summary.
+  const pending = recorder.inflight();
+  if (pending) say(`teardown: aborting ${pending} upstream model request(s) still in flight`);
   await recorder.close();
   if (!KEEP) await rm(userDataPath, { recursive: true, force: true });
   if (!KEEP) await rm(workspace, { recursive: true, force: true }).catch(() => undefined);
@@ -1075,4 +1098,5 @@ const failed = results.filter((r) => !r.ok);
 console.log(
   `\n${results.length - failed.length}/${results.length} passed${LANG ? ` [lang=${LANG}]` : ""}${THEME ? ` [theme=${THEME}]` : ""}${retries.length ? ` [retries=${retries.length}: ${redact(retries.join("; "), [apiKey])}]` : " [retries=0]"}`,
 );
-if (failed.length) process.exitCode = 1;
+// Explicit exit once the output is flushed: this is a release gate, it must end deterministically.
+await exitAfterFlush(failed.length ? 1 : 0);

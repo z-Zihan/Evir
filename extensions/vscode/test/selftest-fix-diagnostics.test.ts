@@ -1,11 +1,14 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
   changedFiles,
   classifyFix,
+  exitAfterFlush,
   lineDiff,
   redact,
+  settleWithin,
   startModelRecorder,
   summarizeCall,
   toolCallsSince,
@@ -217,5 +220,100 @@ describe("startModelRecorder", () => {
       await recorder.close();
       await new Promise((r) => upstream.close(r));
     }
+  });
+
+  // A long streamed answer (the Stop scenario asks for one) must not keep the self-test alive.
+  const endlessUpstream = async () => {
+    const upstreamClosed: Promise<void>[] = [];
+    const upstream = createServer((req, res) => {
+      upstreamClosed.push(new Promise<void>((r) => res.on("close", () => r())));
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write("data: first\n\n"); // ...and never ends
+      });
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    const port = (upstream.address() as AddressInfo).port;
+    return { upstream, upstreamClosed, base: `http://127.0.0.1:${port}/v4` };
+  };
+
+  it("aborts the upstream request when the client goes away mid-stream", async () => {
+    const { upstream, upstreamClosed, base } = await endlessUpstream();
+    const recorder = await startModelRecorder(base);
+    try {
+      const client = new AbortController();
+      const response = await fetch(`${recorder.baseUrl}/chat/completions`, {
+        method: "POST",
+        body: "{}",
+        signal: client.signal,
+      });
+      const reader = response.body?.getReader();
+      await reader?.read(); // first chunk arrived: the stream is live
+      expect(recorder.inflight()).toBe(1);
+      client.abort(); // what Stop / closing VS Code does
+      await upstreamClosed[0]; // the recorder dropped its upstream request too
+      await expect.poll(() => recorder.inflight()).toBe(0);
+    } finally {
+      await recorder.close();
+      upstream.closeAllConnections();
+      await new Promise((r) => upstream.close(r));
+    }
+  });
+
+  it("close() ends in-flight upstream requests and open connections instead of waiting", async () => {
+    const { upstream, upstreamClosed, base } = await endlessUpstream();
+    const recorder = await startModelRecorder(base);
+    const response = await fetch(`${recorder.baseUrl}/chat/completions`, {
+      method: "POST",
+      body: "{}",
+    });
+    const reader = response.body?.getReader();
+    await reader?.read();
+    const closing = await settleWithin(recorder.close(), 2_000);
+    expect(closing.timedOut).toBe(false);
+    await upstreamClosed[0];
+    expect(recorder.inflight()).toBe(0);
+    await reader?.read().catch(() => undefined); // the client side saw its stream end
+    upstream.closeAllConnections();
+    await new Promise((r) => upstream.close(r));
+  });
+});
+
+describe("teardown helpers", () => {
+  it("settleWithin reports a value, an error, or a timeout", async () => {
+    expect(await settleWithin(Promise.resolve(7), 1_000)).toEqual({ timedOut: false, value: 7 });
+    const failed = await settleWithin(Promise.reject(new Error("boom")), 1_000);
+    expect(failed.timedOut).toBe(false);
+    expect(String("error" in failed ? failed.error : "")).toContain("boom");
+    expect(await settleWithin(new Promise(() => undefined), 20)).toEqual({ timedOut: true });
+  });
+
+  it("exitAfterFlush flushes stdout and stderr before exiting with the code", async () => {
+    const order: string[] = [];
+    const stream = (name: string) =>
+      new Writable({
+        write(_chunk, _enc, done) {
+          setTimeout(() => {
+            order.push(`${name} flushed`);
+            done();
+          }, 5);
+        },
+      });
+    const stdout = stream("stdout");
+    const stderr = stream("stderr");
+    stdout.write("57/57 passed\n");
+    await exitAfterFlush(1, { stdout, stderr, exit: (code) => order.push(`exit ${code}`) });
+    expect(order.at(-1)).toBe("exit 1");
+    expect(order).toContain("stdout flushed");
+    expect(order.indexOf("stdout flushed")).toBeLessThan(order.indexOf("exit 1"));
+  });
+
+  it("exitAfterFlush still exits when a stream is already closed", async () => {
+    const stdout = new Writable({ write: (_c, _e, done) => done() });
+    stdout.destroy();
+    const codes: number[] = [];
+    await exitAfterFlush(0, { stdout, exit: (code) => codes.push(code) });
+    expect(codes).toEqual([0]);
   });
 });
