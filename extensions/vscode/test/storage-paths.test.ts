@@ -54,8 +54,8 @@ describe("path resolution", () => {
   });
   // `existing` lists paths that realpath resolves; `links` rewrites a prefix like a symlink.
   const stubRealpath = (existing: string[], links: Record<string, string> = {}, error = "") =>
-    vi.spyOn(nodeFs.promises, "realpath").mockImplementation(async (input) => {
-      if (error) throw fail(error);
+    vi.spyOn(nodeFs.promises, "realpath").mockImplementation((input) => {
+      if (error) return Promise.reject(fail(error));
       const p = String(input);
       let resolved = p;
       for (const [from, to] of Object.entries(links)) {
@@ -64,8 +64,8 @@ describe("path resolution", () => {
           break;
         }
       }
-      if (!existing.includes(resolved)) throw fail("ENOENT");
-      return resolved;
+      if (!existing.includes(resolved)) return Promise.reject(fail("ENOENT"));
+      return Promise.resolve(resolved);
     });
 
   it("resolves an existing path through a symlink and folds case on darwin", async () => {
