@@ -31,7 +31,7 @@ import type {
   WorkspaceStoragePort,
 } from "../../../src/runtime/workspace-storage-port";
 import { cancelProcesses, runInProcessGroup } from "./command-process";
-import { containingRoot } from "./storage-paths";
+import { authorizedRealPath } from "./storage-paths";
 import { parseGitStatus, replaceFirstOccurrence } from "./storage-text";
 import { assertNoUnsavedEditor } from "./unsaved-editor-guard";
 import { listDirectory, searchFileNames, statFile } from "./workspace-listing";
@@ -52,10 +52,6 @@ function sha256(content: Uint8Array | string): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-function toUri(p: string): vscode.Uri {
-  return path.isAbsolute(p) ? vscode.Uri.file(p) : vscode.Uri.file(path.resolve(p));
-}
-
 export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
   private readonly active = new Set<ChildProcess>();
   constructor(private readonly snapshotsRoot: vscode.Uri) {}
@@ -65,12 +61,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
   }
 
   async realPath(filePath: string): Promise<string> {
-    const uri = this.assertAuthorized(filePath);
-    try {
-      return await fs.realpath(uri.fsPath);
-    } catch {
-      return uri.fsPath;
-    }
+    return authorizedRealPath(filePath, VSCodeWorkspaceStorage.authorizedRoots());
   }
 
   private worktreeDir(id: string): string {
@@ -100,13 +91,11 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
     return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
   }
 
-  private assertAuthorized(p: string): vscode.Uri {
-    const resolved = path.resolve(toUri(p).fsPath);
-    const roots = VSCodeWorkspaceStorage.authorizedRoots();
-    if (roots.length === 0) throw new Error("No workspace folder is open.");
-    const inside = containingRoot(resolved, roots) !== undefined;
-    if (!inside) throw new Error(`Path is outside the authorized workspaces: ${p}`);
-    return vscode.Uri.file(resolved);
+  private async assertAuthorized(p: string): Promise<vscode.Uri> {
+    // Keep the requested spelling for editor URIs, symlink metadata and snapshot bookkeeping.
+    const uri = vscode.Uri.file(path.resolve(p));
+    await this.realPath(uri.fsPath);
+    return uri;
   }
 
   /** See unsaved-editor-guard.ts: refuse writes while the target is dirty in any editor tab. */
@@ -115,35 +104,44 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
   }
 
   async readFile(filePath: string): Promise<string> {
-    const bytes = await vscode.workspace.fs.readFile(this.assertAuthorized(filePath));
+    const bytes = await vscode.workspace.fs.readFile(await this.assertAuthorized(filePath));
     return Buffer.from(bytes).toString("utf8");
   }
 
   async writeFile(filePath: string, content: string): Promise<void> {
-    const uri = this.assertAuthorized(filePath);
+    const uri = await this.assertAuthorized(filePath);
     await this.assertNoUnsavedEditor(uri);
     await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"));
   }
 
+  private readonly canFollowLink = async (target: string): Promise<boolean> => {
+    try {
+      await this.assertAuthorized(target);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   async listDir(dirPath: string): Promise<FileInfo[]> {
-    const uri = this.assertAuthorized(dirPath);
-    return listDirectory(uri, path.resolve(toUri(dirPath).fsPath));
+    return listDirectory(await this.assertAuthorized(dirPath), this.canFollowLink);
   }
 
   async fileStat(filePath: string): Promise<FileStat> {
-    return statFile(this.assertAuthorized(filePath));
+    return statFile(await this.assertAuthorized(filePath));
   }
 
   async searchFiles(dirPath: string, pattern: string): Promise<string[]> {
-    return searchFileNames(this.assertAuthorized(dirPath).fsPath, pattern);
+    const uri = await this.assertAuthorized(dirPath);
+    return searchFileNames(uri.fsPath, pattern, this.canFollowLink);
   }
 
   async createDirectory(dirPath: string): Promise<void> {
-    await vscode.workspace.fs.createDirectory(this.assertAuthorized(dirPath));
+    await vscode.workspace.fs.createDirectory(await this.assertAuthorized(dirPath));
   }
 
   async applyPatch(filePath: string, oldContent: string, newContent: string): Promise<void> {
-    const uri = this.assertAuthorized(filePath);
+    const uri = await this.assertAuthorized(filePath);
     await this.assertNoUnsavedEditor(uri);
     const current = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8");
     const patched = replaceFirstOccurrence(current, oldContent, newContent);
@@ -159,7 +157,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
     args: string[],
     timeoutMs = 30_000,
   ): Promise<CommandResult> {
-    const workdir = this.assertAuthorized(cwd).fsPath;
+    const workdir = (await this.assertAuthorized(cwd)).fsPath;
     return runInProcessGroup(this.active, workdir, program, args, timeoutMs);
   }
 
@@ -196,7 +194,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
   }
 
   async createSnapshot(filePath: string, runId: string): Promise<SnapshotResult> {
-    const target = this.assertAuthorized(filePath);
+    const target = await this.assertAuthorized(filePath);
     // The shared write tools snapshot BEFORE applyPatch/writeFile. A snapshot taken while the
     // editor is dirty would be reused after the user saves and retries, so its "before" would be
     // the pre-save bytes and restoring it would also drop the user's saved edits. Refuse here too.
@@ -206,7 +204,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
       .update(`${runId}:${target.fsPath}:${Date.now()}`)
       .digest("hex")
       .slice(0, 24);
-    const existed = (await this.fileStat(target.fsPath)).exists;
+    const existed = (await statFile(target)).exists;
     const originalHash = await this.hashFile(target);
     if (existed) {
       await vscode.workspace.fs.createDirectory(dir);
@@ -257,7 +255,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
   }
 
   async sealSnapshot(snapshotId: string, runId: string, filePath: string): Promise<void> {
-    const target = this.assertAuthorized(filePath);
+    const target = await this.assertAuthorized(filePath);
     const { meta, metaUri } = await this.readMeta(snapshotId, runId);
     if (path.resolve(meta.filePath) !== path.resolve(target.fsPath)) {
       throw new Error("snapshot target does not match requested file");
@@ -267,7 +265,7 @@ export class VSCodeWorkspaceStorage implements WorkspaceStoragePort {
   }
 
   async restoreSnapshot(snapshotId: string, runId: string, filePath: string): Promise<boolean> {
-    const target = this.assertAuthorized(filePath);
+    const target = await this.assertAuthorized(filePath);
     const { meta, beforeUri } = await this.readMeta(snapshotId, runId);
     if (path.resolve(meta.filePath) !== path.resolve(target.fsPath)) {
       throw new Error("snapshot target does not match requested file");

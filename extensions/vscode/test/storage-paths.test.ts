@@ -1,6 +1,12 @@
 import * as nodeFs from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { canonicalPath, containingRoot, errorCode, foldCase } from "../src/storage-paths";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  authorizedRealPath,
+  canonicalPath,
+  containingRoot,
+  errorCode,
+  foldCase,
+} from "../src/storage-paths";
 
 const realPlatform = process.platform;
 const setPlatform = (value: NodeJS.Platform) =>
@@ -42,18 +48,25 @@ describe("containingRoot", () => {
   });
 });
 
-describe("canonicalPath", () => {
+describe("path resolution", () => {
+  beforeEach(() => {
+    vi.spyOn(nodeFs.promises, "lstat").mockRejectedValue(fail("ENOENT"));
+  });
   // `existing` lists paths that realpath resolves; `links` rewrites a prefix like a symlink.
   const stubRealpath = (existing: string[], links: Record<string, string> = {}, error = "") =>
-    vi.spyOn(nodeFs.promises, "realpath").mockImplementation(((p: string) => {
+    vi.spyOn(nodeFs.promises, "realpath").mockImplementation((input) => {
       if (error) return Promise.reject(fail(error));
+      const p = String(input);
       let resolved = p;
-      for (const [from, to] of Object.entries(links))
-        if (p === from || p.startsWith(`${from}/`)) resolved = to + p.slice(from.length);
-      return existing.includes(resolved)
-        ? Promise.resolve(resolved)
-        : Promise.reject(fail("ENOENT"));
-    }) as never);
+      for (const [from, to] of Object.entries(links)) {
+        if (p === from || p.startsWith(`${from}/`)) {
+          resolved = to + p.slice(from.length);
+          break;
+        }
+      }
+      if (!existing.includes(resolved)) return Promise.reject(fail("ENOENT"));
+      return Promise.resolve(resolved);
+    });
 
   it("resolves an existing path through a symlink and folds case on darwin", async () => {
     setPlatform("darwin");
@@ -75,5 +88,76 @@ describe("canonicalPath", () => {
   it("ENOENT all the way to the filesystem root propagates", async () => {
     stubRealpath([]);
     await expect(canonicalPath("/ws/x.ts")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  describe("authorizedRealPath", () => {
+    const authorize = (p: string) => authorizedRealPath(p, ["/ws"]);
+
+    it("refuses an existing file link to a prefix sibling", async () => {
+      stubRealpath(["/ws", "/ws-other/x.ts"], { "/ws/file-link": "/ws-other/x.ts" });
+      await expect(authorize("/ws/file-link")).rejects.toThrow(
+        "Path is outside the authorized workspaces: /ws/file-link",
+      );
+    });
+
+    it("checks a missing path against the real, nearest existing parent", async () => {
+      stubRealpath(["/ws", "/outside", "/ws/Real"], {
+        "/ws/escape": "/outside",
+        "/ws/inside": "/ws/Real",
+      });
+      await expect(authorize("/ws/escape/sub/new.ts")).rejects.toThrow(
+        /outside the authorized workspaces/,
+      );
+      expect(await authorize("/ws/inside/sub/new.ts")).toBe("/ws/Real/sub/new.ts");
+    });
+
+    it("accepts a symlinked workspace root and an internal file link, preserving case", async () => {
+      stubRealpath(["/Real", "/Real/File.ts"], {
+        "/ws/link": "/Real/File.ts",
+        "/ws": "/Real",
+      });
+      expect(await authorize("/ws")).toBe("/Real");
+      expect(await authorize("/ws/link")).toBe("/Real/File.ts");
+      expect(await authorize("/ws/new.ts")).toBe("/Real/new.ts");
+    });
+
+    it("allows a link into a second open workspace", async () => {
+      stubRealpath(["/ws", "/other"], { "/ws/link": "/other" });
+      expect(await authorizedRealPath("/ws/link/x", ["/ws", "/other"])).toBe("/other/x");
+    });
+
+    it.each(["EACCES", "ELOOP"])("fails closed on %s", async (code) => {
+      stubRealpath([], {}, code);
+      await expect(authorize("/ws/x")).rejects.toThrow(
+        `Cannot verify workspace boundary for /ws/x (${code}); refusing access.`,
+      );
+    });
+
+    it("requires the workspace root itself to resolve", async () => {
+      stubRealpath(["/", "/ws/x"]);
+      await expect(authorize("/ws/x")).rejects.toThrow(/Cannot verify workspace boundary.*ENOENT/);
+    });
+
+    it("does not mistake a dangling symlink for a missing leaf", async () => {
+      stubRealpath(["/ws"]);
+      vi.mocked(nodeFs.promises.lstat).mockResolvedValueOnce({
+        isSymbolicLink: () => true,
+      } as nodeFs.Stats);
+      await expect(authorize("/ws/dangling")).rejects.toThrow(/unresolved symbolic link/);
+    });
+
+    it.each(["darwin", "win32"] as const)(
+      "checks directory identity before folding case on %s",
+      async (platform) => {
+        setPlatform(platform);
+        stubRealpath(["/ws", "/WS/x"]);
+        const stat = vi
+          .spyOn(nodeFs.promises, "stat")
+          .mockResolvedValue({ dev: 1n, ino: 2n } as nodeFs.BigIntStats);
+        expect(await authorize("/WS/x")).toBe("/WS/x");
+        stat.mockResolvedValueOnce({ dev: 1n, ino: 3n } as nodeFs.BigIntStats);
+        await expect(authorize("/WS/x")).rejects.toThrow(/outside the authorized workspaces/);
+      },
+    );
   });
 });
