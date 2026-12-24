@@ -245,4 +245,22 @@ describe("path helpers", () => {
     expect(isInsideRoots("/projects/evir\\..\\other", ["/projects"])).toBe(true);
     expect(isInsideRoots("/Projects/Evir/a.ts", ["/projects/evir"])).toBe(false); // case-sensitive
   });
+
+  it("is lexical only: a path through an in-workspace symlink still counts as inside", () => {
+    // The WebView has no filesystem access, so this check cannot see that
+    // `link-to-outside` points elsewhere. It only decides auto-approval and
+    // which root to hand the Rust command; the real-path containment that
+    // refuses symlink escapes lives in `validate_path_in_workspace`
+    // (src-tauri/src/commands/infra.rs, pinned by workspace_boundary_tests.rs).
+    // If this ever starts resolving symlinks, revisit that split.
+    expect(isInsideRoots("/projects/evir/link-to-outside/new.js", ["/projects/evir"])).toBe(true);
+    expect(isInsideRoots("/projects/evir/link-to-outside", ["/projects/evir"])).toBe(true);
+    expect(
+      resolveExecutionPermission(
+        { profile: "workspace", roots: ["/projects/evir"] },
+        "L3",
+        "/projects/evir/link-to-outside/new.js",
+      ),
+    ).toEqual({ autoApproved: true, reason: "within-workspace" });
+  });
 });
