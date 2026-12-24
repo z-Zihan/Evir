@@ -183,6 +183,17 @@ pub(crate) fn validate_path(path: &str) -> Result<PathBuf, String> {
     }
     let mut existing_ancestor = path_buf.as_path();
     while !existing_ancestor.exists() {
+        // `exists()` follows symlinks, so a dangling link reads as "missing".
+        // Treating it as a missing tail would validate the link's own
+        // location while a later write that follows it (e.g. `std::fs::copy`
+        // in snapshot restore) lands on the referent — possibly outside the
+        // workspace. Its real destination cannot be verified, so refuse.
+        if std::fs::symlink_metadata(existing_ancestor).is_ok() {
+            return Err(format!(
+                "path goes through a dangling or unresolvable symbolic link: {}",
+                existing_ancestor.display()
+            ));
+        }
         existing_ancestor = existing_ancestor
             .parent()
             .ok_or_else(|| "path has no accessible ancestor".to_owned())?;

@@ -31,6 +31,8 @@ mod processes;
 mod profile_cmds;
 mod secrets;
 mod snapshots;
+#[cfg(test)]
+mod workspace_boundary_tests;
 
 // Workspace containment is enforced by several domains and also used
 // directly by `dev_server.rs`.
