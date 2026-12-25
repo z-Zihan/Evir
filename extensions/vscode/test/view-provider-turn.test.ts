@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ProviderClient } from "../src/provider-client";
+import type { ConversationMessage, HostMessage } from "../src/types";
+import { strings } from "../src/localization";
+
+const stream = vi.fn<ProviderClient["stream"]>();
+const events: string[] = [];
+
+vi.mock("vscode", () => {
+  const subscribe = () => ({ dispose: () => undefined });
+  return {
+    workspace: {
+      workspaceFolders: [],
+      onDidChangeWorkspaceFolders: subscribe,
+      onDidGrantWorkspaceTrust: subscribe,
+      onDidChangeConfiguration: subscribe,
+      getConfiguration: () => ({ get: <T>(_key: string, fallback: T) => fallback }),
+    },
+    env: { language: "en" },
+    extensions: { getExtension: () => undefined },
+    commands: {
+      executeCommand: (_command: string, key: string, value: boolean) => {
+        events.push(`${key}=${value}`);
+        return Promise.resolve();
+      },
+    },
+  };
+});
+
+vi.mock("../src/skills", () => ({
+  SkillStore: class {
+    reload = () => Promise.resolve();
+    list = () => Promise.resolve([]);
+    onChange = () => () => undefined;
+  },
+}));
+vi.mock("../src/mcp-manager", () => ({
+  McpManager: class {
+    list = () => [];
+    status = () => [];
+    onChange = () => () => undefined;
+    dispose = () => Promise.resolve();
+  },
+}));
+vi.mock("../src/shared-tools", () => ({ createSharedToolRuntime: () => ({ tools: [] }) }));
+vi.mock("../src/provider-store", () => ({
+  ProviderStore: class {
+    whenReady = () => Promise.resolve();
+    getApiKey = () => Promise.resolve(undefined);
+    getConfig = () => ({ protocolId: "ollama-native", reasoningEffort: "off" });
+    getLoadError = () => undefined;
+    list = () => [];
+  },
+}));
+vi.mock("../src/provider-client", () => ({
+  ProviderClient: class {
+    stream = stream;
+  },
+}));
+
+const { EvirViewProvider } = await import("../src/evir-view-provider");
+const ask = { type: "send", text: "question", mode: "ask" };
+let provider: InstanceType<typeof EvirViewProvider>;
+let handle: (raw: unknown) => Promise<void>;
+
+beforeEach(() => {
+  events.length = 0;
+  stream.mockReset();
+  // Keep the real conversation and usage stores. Capture each write at the VS Code boundary.
+  const state = {
+    get: () => undefined,
+    update: (key: string, value: { sessions: { messages: ConversationMessage[] }[] }) => {
+      if (key === "evir.conversations") {
+        const last = value.sessions[0]?.messages.at(-1);
+        if (last) events.push(`saved ${last.role}: ${last.content}`);
+      }
+      return Promise.resolve();
+    },
+  };
+  provider = new EvirViewProvider({
+    extensionPath: "/ext",
+    workspaceState: state,
+    globalState: state,
+  } as unknown as ConstructorParameters<typeof EvirViewProvider>[0]);
+  const host = provider as unknown as {
+    handleMessage: (raw: unknown) => Promise<void>;
+    post: (message: HostMessage) => Promise<boolean>;
+  };
+  handle = (raw) => host.handleMessage(raw);
+  host.post = (message) => {
+    if (message.type === "state")
+      events.push(`state running=${message.running} calls=${message.usage.session.calls}`);
+    else if (message.type === "stream-delta") events.push(`delta: ${message.content}`);
+    else if (message.type === "stream-end") events.push(`end: ${message.status}`);
+    else if (message.type === "notice") events.push(`${message.level}: ${message.message}`);
+    else events.push(message.type);
+    return Promise.resolve(true);
+  };
+});
+
+afterEach(() => provider.dispose());
+
+it("locks before the first await and settles usage and the transcript before unlocking", async () => {
+  stream.mockImplementationOnce((_config, _key, _history, _tools, _signal, delta) => {
+    delta("part");
+    return Promise.resolve({
+      content: "partial",
+      stopped: false,
+      completed: true,
+      toolCalls: [],
+      usage: { totalTokens: 7 },
+    });
+  });
+  await Promise.all([handle(ask), handle(ask)]);
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(events).toEqual([
+    "saved user: question",
+    "evir.isRunning=true",
+    "state running=true calls=0",
+    "stream-start",
+    "delta: part",
+    "delta: partial",
+    "saved assistant: partial",
+    "end: complete",
+    "state running=true calls=1",
+    "evir.isRunning=false",
+    "state running=false calls=1",
+  ]);
+});
+
+it("keeps a partial answer and hides the cancellation error when stopped", async () => {
+  stream.mockImplementationOnce((_config, _key, _history, _tools, signal, delta) => {
+    delta("kept");
+    provider.stop();
+    expect(signal.aborted).toBe(true);
+    return Promise.resolve({
+      content: "kept",
+      error: "cancelled",
+      stopped: false,
+      completed: false,
+      toolCalls: [],
+    });
+  });
+  await handle(ask);
+  expect(events.slice(4)).toEqual([
+    "delta: kept",
+    "delta: kept",
+    "saved assistant: kept",
+    "end: stopped",
+    `info: ${strings("en").stopped}`,
+    "state running=true calls=0",
+    "evir.isRunning=false",
+    "state running=false calls=0",
+  ]);
+});
+
+it("ends a failed stream and releases the lock before reporting the thrown error", async () => {
+  stream.mockRejectedValueOnce(new Error("offline"));
+  await handle(ask);
+  expect(events.slice(3)).toEqual([
+    "stream-start",
+    "end: error",
+    "evir.isRunning=false",
+    "state running=false calls=0",
+    "error: offline",
+  ]);
+});
