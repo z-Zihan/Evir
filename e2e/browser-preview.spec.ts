@@ -79,3 +79,36 @@ test("preview tab hosts the App Preview status card (§12/§15)", async ({ page 
   // No dev script in this harness project → no Start button to mislead with.
   await expect(card.getByRole("button", { name: /^Start/ })).toHaveCount(0);
 });
+
+test("the browser window starts without profile or chat storage access", async ({
+  page,
+}, testInfo) => {
+  test.skip(!isDesktop(testInfo), "The separate browser window is desktop-only");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    const commands: string[] = [];
+    Object.assign(window, {
+      browserTestCommands: commands,
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: (command: string) => {
+          commands.push(command);
+          if (command === "browser_tab_list") return Promise.resolve([]);
+          if (command === "plugin:event|listen") return Promise.resolve(1);
+          return Promise.resolve(null);
+        },
+      },
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => undefined },
+    });
+  });
+  await page.goto("/#browser");
+  await expect(page.locator(".browser-workbench")).toBeVisible();
+  await expect(page.locator(".app-shell")).toHaveCount(0);
+  const commands = await page.evaluate(
+    () => (window as Window & { browserTestCommands?: string[] }).browserTestCommands ?? [],
+  );
+  expect(commands).toContain("browser_tab_list");
+  expect(commands.filter((command) => !/^(?:browser_|plugin:event\|)/.test(command))).toEqual([]);
+  expect(errors).toEqual([]);
+});

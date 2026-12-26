@@ -1,9 +1,8 @@
 import React, { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 
-// Toast host is lazy: sonner only loads if a background-run toast ever fires.
+// The toast host belongs to the main window only.
 const Toaster = lazy(() => import("./components/ui/sonner").then((m) => ({ default: m.Toaster })));
-import { BrowserWorkbench } from "./app/BrowserWorkbench";
 import { ErrorBoundary } from "./app/ErrorBoundary";
 import "./i18n/config";
 import "./styles/app.css";
@@ -24,15 +23,25 @@ import "./styles/features/workspace/preview.css";
 import "./styles/features/workspace/browser.css";
 import "./styles/preview.css";
 
-// The Browser Workbench window boots the same bundle under #browser and
-// renders only the browser chrome (its capability never sees chat/storage).
-const isBrowserWindow = window.location.hash === "#browser";
+function renderWindow(content: React.ReactNode): void {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <ErrorBoundary>{content}</ErrorBoundary>
+    </React.StrictMode>,
+  );
+}
 
-// Profile bootstrap (§52) must complete before the app bundle's stores load:
-// the active profile decides the Dexie namespace and profile-scoped
-// localStorage keys, and those are read at module-init time. A registry
-// failure falls back to the default profile rather than blocking the app.
 async function bootstrap(): Promise<void> {
+  // Browser chrome has its own capabilities. It needs no profile, chat
+  // stores, database initialization or background notifications.
+  if (window.location.hash === "#browser") {
+    const { BrowserWorkbench } = await import("./app/BrowserWorkbench");
+    renderWindow(<BrowserWorkbench />);
+    return;
+  }
+
+  // Resolve the profile before importing stores that read the Dexie namespace
+  // and profile-specific localStorage keys at module initialization.
   try {
     const { useProfileStore } = await import("./features/profiles/profile-service");
     await useProfileStore.getState().init();
@@ -44,17 +53,13 @@ async function bootstrap(): Promise<void> {
     import("./features/chat/run-toast-bridge"),
   ]);
 
-  ReactDOM.createRoot(document.getElementById("root")!).render(
-    <React.StrictMode>
-      <ErrorBoundary>
-        {isBrowserWindow ? <BrowserWorkbench /> : <App />}
-        {!isBrowserWindow && (
-          <Suspense fallback={null}>
-            <Toaster />
-          </Suspense>
-        )}
-      </ErrorBoundary>
-    </React.StrictMode>,
+  renderWindow(
+    <>
+      <App />
+      <Suspense fallback={null}>
+        <Toaster />
+      </Suspense>
+    </>,
   );
 
   // Background-run toasts (sidebar badges remain the primary status surface).

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown } from "lucide-react";
 import { Button, Input, Tip } from "../components/ui";
@@ -43,6 +50,20 @@ function writeKnownModels(providerId: string, models: string[]): void {
   }
 }
 
+type InitialOption = "first" | "last" | "selected";
+
+function focusOption(list: HTMLDivElement | null, target: InitialOption) {
+  if (!list) return;
+  const options = list.querySelectorAll<HTMLButtonElement>('[role="option"]');
+  let option = options[0];
+  if (target === "last") option = options[options.length - 1];
+  if (target === "selected") {
+    option =
+      list.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]') ?? option;
+  }
+  option?.focus();
+}
+
 export function ModelSwitcher({
   activeProvider,
   activeModelId,
@@ -57,6 +78,7 @@ export function ModelSwitcher({
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const initialOption = useRef<InitialOption>("selected");
   const fetchedProviderRef = useRef<string | null>(null);
 
   const enabled = providers.filter((p) => p.enabled);
@@ -66,14 +88,27 @@ export function ModelSwitcher({
     enabled[0] ??
     null;
   const shownModelId = activeModelId ?? current?.modelId;
-  const [knownModels, setKnownModels] = useState<string[]>(() =>
-    current ? readKnownModels(current) : [],
-  );
+  const [discovered, setDiscovered] = useState<{ providerId: string; models: string[] }>();
+  // Populate the correct options before focus runs, including when provider
+  // hydration or conversation switching happened while the list was closed.
+  const knownModels = useMemo(() => {
+    if (!open || !current) return [];
+    const cached = readKnownModels(current);
+    return discovered?.providerId === current.id
+      ? Array.from(new Set([...cached, ...discovered.models]))
+      : cached;
+  }, [open, current, discovered]);
+
+  // Focus on mount, before another key can move the selection. A deferred
+  // animation frame can otherwise undo the user's next arrow key.
+  useLayoutEffect(() => {
+    if (!open) return;
+    focusOption(listRef.current, initialOption.current);
+    initialOption.current = "selected";
+  }, [open]);
 
   useEffect(() => {
     if (!open || !current) return;
-    setKnownModels(readKnownModels(current));
-    listRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus();
     const handleClick = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -110,10 +145,10 @@ export function ModelSwitcher({
           baseUrl: current.baseUrl,
           apiKey: current.apiKey,
         });
-        if (!models?.length) return;
+        if (!models?.length || fetchedProviderRef.current !== current.id) return;
         const merged = Array.from(new Set([...readKnownModels(current), ...models]));
         writeKnownModels(current.id, merged);
-        setKnownModels(merged);
+        setDiscovered({ providerId: current.id, models });
       } catch {
         // Discovery is best-effort; cached + manual ids still work.
       }
@@ -139,7 +174,7 @@ export function ModelSwitcher({
     if (!modelId || !current) return;
     const merged = Array.from(new Set([modelId, ...readKnownModels(current)]));
     writeKnownModels(current.id, merged);
-    setKnownModels(merged);
+    setDiscovered({ providerId: current.id, models: merged });
     setCustomModel("");
     setOpen(false);
     onSwitchModel(current, modelId);
@@ -170,17 +205,12 @@ export function ModelSwitcher({
           onKeyDown={(event) => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
-              setOpen(true);
-              // Move focus into the list so the container-level Arrow handlers
-              // take over; without this the trigger keeps focus and the listbox
-              // never receives the navigation keys (a11y keyboard trap test).
-              requestAnimationFrame(() => {
-                const options =
-                  listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [];
-                const target =
-                  event.key === "ArrowDown" ? options[0] : options[Math.max(0, options.length - 1)];
-                target?.focus();
-              });
+              const target = event.key === "ArrowDown" ? "first" : "last";
+              if (open) focusOption(listRef.current, target);
+              else {
+                initialOption.current = target;
+                setOpen(true);
+              }
             }
           }}
         >

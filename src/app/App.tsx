@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useProviderStore } from "../features/provider/provider-store";
 import { useUsageStore } from "../features/usage/usage-store";
@@ -54,7 +54,9 @@ export function App() {
   const { t } = useTranslation();
   const workspaceAvailable = getRuntime().target === "desktop";
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
+  // Defer the module until first use. Keep it mounted afterwards so that
+  // the dialog can finish closing and restore focus to its trigger.
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(
     () => typeof window === "undefined" || window.innerWidth > 820,
@@ -314,11 +316,15 @@ export function App() {
             <WorkspacePanel />
           </>
         )}
-        <SettingsModal
-          open={settingsOpen}
-          initialTab={settingsTab}
-          onClose={() => setSettingsOpen(false)}
-        />
+        {settingsTab !== null && (
+          <Suspense fallback={null}>
+            <SettingsModal
+              open={settingsOpen}
+              initialTab={settingsTab}
+              onClose={() => setSettingsOpen(false)}
+            />
+          </Suspense>
+        )}
         <ShortcutHelpOverlay open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
         {initializationError && (
           <aside className="startup-notice error" role="alert">

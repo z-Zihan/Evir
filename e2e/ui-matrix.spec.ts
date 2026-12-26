@@ -72,6 +72,7 @@ test("captures the required responsive, theme, and language matrix", async ({ pa
     ...(isDesktop(testInfo) ? ["mcp"] : []),
     "memory",
     "knowledge",
+    "components",
     "keyboard-shortcuts",
     "usage",
     "data-and-privacy",
@@ -107,6 +108,7 @@ test("captures the required responsive, theme, and language matrix", async ({ pa
           } else {
             await navItems.nth(index).click();
           }
+          await expect(navItems.nth(index)).toHaveAttribute("aria-current", "page");
           await expect(page.getByText(/^(Loading|加载中)$/)).toHaveCount(0);
           await page.screenshot({
             path: join(

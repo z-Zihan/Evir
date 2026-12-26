@@ -197,3 +197,23 @@ test("Desktop project modes expose Plan and Goal without an Agent selector", asy
   await palette.getByText("/plan", { exact: true }).click();
   await expect(page.locator(".slash-palette")).toHaveCount(0);
 });
+
+test("settings load on first open and stay available after close", async ({ page }) => {
+  const settingsModules: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/SettingsModal.tsx"))
+      settingsModules.push(request.url());
+  });
+  await configurePage(page);
+  await expect(page.getByRole("heading", { name: /Connect your first model/i })).toBeVisible();
+  expect(settingsModules).toHaveLength(0);
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await settings.click();
+    const modal = page.locator(".settings-dialog");
+    await expect(modal).toBeVisible();
+    await modal.locator(".settings-close").click();
+    await expect(modal).toBeHidden();
+  }
+  expect(settingsModules).toHaveLength(1);
+});

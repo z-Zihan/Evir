@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderRecord } from "../../core/storage/db";
 
@@ -182,5 +182,42 @@ describe("ModelSwitcher", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("focuses the first model when providers arrive after mount", async () => {
+    const { ModelSwitcher } = await import("../ModelSwitcher");
+    const props = { onSwitch: vi.fn(), onSwitchModel: vi.fn() };
+    const view = render(<ModelSwitcher {...props} />);
+    mockProviders = [makeProvider()];
+    view.rerender(<ModelSwitcher {...props} />);
+    const trigger = screen.getByRole("button", { expanded: false });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("option", { name: "gpt-4o" }));
+  });
+
+  it("ignores late model discovery from the previously active provider", async () => {
+    const { ModelSwitcher } = await import("../ModelSwitcher");
+    const { listModelsForProtocol } = await import("../../core/providers/adapter-registry");
+    const first = makeProvider();
+    const second = makeProvider({ id: "p-2", modelId: "second-model", name: "Second" });
+    mockProviders = [first, second];
+    let finish!: (models: string[]) => void;
+    const pending = new Promise<string[]>((resolve) => {
+      finish = resolve;
+    });
+    vi.mocked(listModelsForProtocol).mockReturnValueOnce(pending);
+    const props = { onSwitch: vi.fn(), onSwitchModel: vi.fn() };
+    const view = render(<ModelSwitcher {...props} activeProvider={first} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    view.rerender(<ModelSwitcher {...props} activeProvider={second} />);
+    fireEvent.keyDown(screen.getByRole("button", { expanded: false }), { key: "ArrowDown" });
+    await act(async () => {
+      finish(["first-only"]);
+      await pending;
+    });
+    expect(screen.queryByRole("option", { name: "first-only" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("option", { name: "second-model" }));
   });
 });

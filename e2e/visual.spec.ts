@@ -35,6 +35,9 @@ test("settings state", async ({ page }, testInfo) => {
   await configurePage(page, { language: "en", theme: "light" });
   await seedFixture(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  // Both the modal and its provider panel load asynchronously on first open.
+  const dialog = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect(dialog.getByText("Local Fixture", { exact: true })).toBeVisible();
   await expect(page).toHaveScreenshot(`${isDesktop(testInfo) ? "desktop" : "web"}-settings.png`, {
     animations: "disabled",
   });

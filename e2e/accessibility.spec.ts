@@ -239,14 +239,23 @@ test("model switcher exposes keyboard listbox navigation and focus return", asyn
   await page.keyboard.press("ArrowDown");
   const listbox = page.getByRole("listbox", { name: "Switch model" });
   await expect(listbox).toBeVisible();
-  // Wait for the async model fetch to settle so option re-renders do not
-  // steal focus mid-navigation, then drive the list purely by keyboard.
-  await expect(listbox.getByRole("option", { name: "evir-fixture-model" })).toBeVisible();
+  const first = listbox.getByRole("option", { name: "evir-fixture-model" });
+  const last = listbox.getByRole("option", { name: /Second Fixture/ });
+  await expect(first).toBeVisible();
+  await expect(first).toBeFocused();
   await trigger.focus();
   await page.keyboard.press("ArrowDown");
-  await expect(listbox.getByRole("option", { name: "evir-fixture-model" })).toBeFocused();
+  await expect(first).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(listbox.getByRole("option", { name: /Second Fixture/ })).toBeFocused();
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await page.keyboard.press("ArrowUp");
+  await expect(last).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(first).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(listbox).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -258,12 +267,13 @@ test("every reachable settings page has no serious axe violations", async ({ pag
   await seedFixture(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const tabs = page.locator(".settings-nav-item");
-  // theme/language merged into personalization; extended group (users/
-  // plugins/browser on desktop) moved to the nav tail (2026-09-11).
-  const expectedCount = isDesktop(testInfo) ? 14 : 11;
+  // Both variants include Components. Desktop adds MCP, Plugins and Browser.
+  const expectedCount = isDesktop(testInfo) ? 15 : 12;
   await expect(tabs).toHaveCount(expectedCount);
+  await expect(tabs.filter({ hasText: /^Components$/ })).toBeVisible();
   for (let index = 0; index < expectedCount; index += 1) {
     await tabs.nth(index).click();
+    await expect(tabs.nth(index)).toHaveAttribute("aria-current", "page");
     await expect(page.getByText("Loading", { exact: true })).toHaveCount(0);
     await expectNoBlockingViolations(page);
   }
