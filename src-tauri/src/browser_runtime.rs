@@ -37,20 +37,6 @@ pub struct BrowserAgentRuntime {
     adopted: bool,
 }
 
-fn stale_lock_files(profile: &std::path::Path) -> [PathBuf; 3] {
-    [
-        profile.join("SingletonLock"),
-        profile.join("SingletonSocket"),
-        profile.join("SingletonCookie"),
-    ]
-}
-
-/// Reads the recorded CDP port, if any.
-fn recorded_cdp_port(profile: &std::path::Path) -> Option<u16> {
-    let content = std::fs::read_to_string(profile.join("DevToolsActivePort")).ok()?;
-    content.lines().next()?.trim().parse::<u16>().ok()
-}
-
 fn candidate_paths() -> Vec<(String, PathBuf)> {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
@@ -165,30 +151,12 @@ fn agent_profile_dir() -> PathBuf {
     PathBuf::from(base).join("browser-agent-profile")
 }
 
-/// Plain-HTTP GET on the local CDP endpoint (no heavyweight HTTP client).
-#[cfg(test)]
-pub async fn browser_runtime_probe_version(port: u16) -> Result<String, String> {
-    cdp_http_get(port, "/json/version").await
-}
+mod launch;
+mod version;
 
-async fn cdp_http_get(port: u16, path: &str) -> Result<String, String> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
-        .await
-        .map_err(|error| format!("cdp tcp connect failed: {error}"))?;
-    let request =
-        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut body = String::new();
-    stream
-        .read_to_string(&mut body)
-        .await
-        .map_err(|error| error.to_string())?;
-    let split = body.find("\r\n\r\n").ok_or("malformed cdp http response")?;
-    Ok(body[split + 4..].to_string())
+#[cfg(test)]
+pub(crate) async fn browser_runtime_probe_version(port: u16) -> std::io::Result<String> {
+    version::probe(port).await
 }
 
 impl BrowserAgentRuntime {
@@ -199,78 +167,33 @@ impl BrowserAgentRuntime {
         let profile = agent_profile_dir();
         std::fs::create_dir_all(&profile).map_err(|error| format!("profile dir: {error}"))?;
 
-        // An agent browser from a previous app session may still be alive and
-        // holding the profile lock. Adopt it when its CDP endpoint responds;
-        // otherwise a fresh spawn would be silently forwarded to that process
-        // (opening a visible window) and exit, leaving a stale port file.
-        if let Some(port) = recorded_cdp_port(&profile) {
-            if let Ok(version_body) = cdp_http_get(port, "/json/version").await {
-                if let Ok(info) = serde_json::from_str::<serde_json::Value>(&version_body) {
-                    if let Some(ws) = info
-                        .get("webSocketDebuggerUrl")
-                        .and_then(|url| url.as_str())
-                    {
-                        if let Ok(client) = CdpClient::connect(ws).await {
-                            return Ok(Self {
-                                child: None,
-                                client,
-                                profile_dir: profile,
-                                engine,
-                                path: path.display().to_string(),
-                                adopted: true,
-                            });
-                        }
-                    }
-                }
-            }
-            // Port recorded but dead: clear stale locks so the spawn below
-            // is not forwarded to a ghost process.
-            for lock in stale_lock_files(&profile) {
-                let _ = std::fs::remove_file(lock);
-            }
-            let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+        if let Some(client) = launch::adopt(&profile).await? {
+            return Ok(Self {
+                child: None,
+                client,
+                profile_dir: profile,
+                engine,
+                path: path.display().to_string(),
+                adopted: true,
+            });
         }
 
-        let child = Command::new(&path)
-            .args([
-                format!("--user-data-dir={}", profile.display()),
-                "--remote-debugging-port=0".to_string(),
-                "--no-first-run".to_string(),
-                "--no-default-browser-check".to_string(),
-                "--disable-background-timer-throttling".to_string(),
-                "--disable-features=TranslateUI".to_string(),
-                "about:blank".to_string(),
-            ])
-            .spawn()
-            .map_err(|error| format!("browser launch failed: {error}"))?;
+        let child = launch::PendingBrowser::spawn(Command::new(&path).args([
+            format!("--user-data-dir={}", profile.display()),
+            "--remote-debugging-port=0".to_string(),
+            "--no-first-run".to_string(),
+            "--no-default-browser-check".to_string(),
+            "--disable-background-timer-throttling".to_string(),
+            "--disable-features=TranslateUI".to_string(),
+            "about:blank".to_string(),
+        ]))?;
 
-        // Chrome writes the chosen port into DevToolsActivePort.
-        let port_file = profile.join("DevToolsActivePort");
-        let mut port: Option<u16> = None;
-        for _ in 0..100 {
-            if let Ok(content) = std::fs::read_to_string(&port_file) {
-                if let Some(first) = content.lines().next() {
-                    if let Ok(parsed) = first.trim().parse::<u16>() {
-                        port = Some(parsed);
-                        break;
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let port = port.ok_or_else(|| "browser did not expose a debugging port".to_string())?;
-
-        let version_body = cdp_http_get(port, "/json/version").await?;
-        let version: serde_json::Value = serde_json::from_str(&version_body)
-            .map_err(|error| format!("cdp version parse: {error}"))?;
-        let browser_ws = version
-            .get("webSocketDebuggerUrl")
-            .and_then(|url| url.as_str())
-            .ok_or("cdp websocket url missing")?
-            .to_string();
-        let client = CdpClient::connect(&browser_ws).await?;
+        let port = version::wait_for_port(&profile).await?;
+        let client = version::connect(port)
+            .await?
+            .ok_or("browser refused the debugging connection")?;
         Ok(Self {
-            child: Some(child),
+            child: Some(child.ready()),
             client,
             profile_dir: profile,
             engine,
