@@ -780,7 +780,8 @@ mod tests {
         let entries = split_path(path);
         let first = entries.first().expect("non-empty PATH");
         assert!(
-            std::path::Path::new(first).ends_with(std::path::Path::new("node_modules").join(".bin")),
+            std::path::Path::new(first)
+                .ends_with(std::path::Path::new("node_modules").join(".bin")),
             "project-local bin must be prepended: {first}"
         );
         // The resolved base PATH follows the project-local bin rather than
@@ -807,7 +808,8 @@ mod tests {
         let first = split_path(path).into_iter().next().expect("non-empty PATH");
         assert!(first.contains("项目 名字"), "unicode cwd kept: {first}");
         assert!(
-            std::path::Path::new(&first).ends_with(std::path::Path::new("node_modules").join(".bin")),
+            std::path::Path::new(&first)
+                .ends_with(std::path::Path::new("node_modules").join(".bin")),
             "project-local bin must be prepended: {first}"
         );
         let _ = std::fs::remove_dir_all(workspace);

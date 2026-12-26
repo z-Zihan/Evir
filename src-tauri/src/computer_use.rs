@@ -235,9 +235,10 @@ pub async fn computer_key(
         } else {
             format!(" using {{{}}}", names.join(", "))
         };
-        run_osascript(&["-e", &format!(
-            "tell application \"System Events\" to key code {code}{using}"
-        )])?;
+        run_osascript(&[
+            "-e",
+            &format!("tell application \"System Events\" to key code {code}{using}"),
+        ])?;
         tool_result(json!({
             "action": "key",
             "key": normalize_key_name(&key),

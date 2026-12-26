@@ -9,7 +9,6 @@ mod browser_workbench;
 mod browser_workbench_tests;
 mod cdp;
 mod command_env;
-pub mod knowledge_fts;
 mod commands;
 mod computer_pointer;
 #[cfg(test)]
@@ -23,6 +22,7 @@ mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
 mod ego_runtime;
+pub mod knowledge_fts;
 mod mcp_stdio;
 mod mcp_stdio_process;
 #[cfg(all(test, unix))]
@@ -66,8 +66,7 @@ pub fn run() {
             // the background so the first run_command/dev-server start does
             // not pay the probe latency (§20).
             std::thread::spawn(|| {
-                let env = command_env::resolve_command_environment();
-                eprintln!("[command-env] source={:?} path={}", env.source, env.path);
+                command_env::resolve_command_environment();
             });
             let app_data_dir = app.path().app_data_dir().map_err(|error| {
                 eprintln!("Failed to get app data dir: {error}");

@@ -249,10 +249,7 @@ mod tests {
 
         let confined = confine_snapshot_payload(&base, payload.to_str().expect("valid utf8 path"))
             .expect("inside payload should be accepted");
-        assert_eq!(
-            confined,
-            dunce::canonicalize(&payload).expect("canonical")
-        );
+        assert_eq!(confined, dunce::canonicalize(&payload).expect("canonical"));
         assert!(
             confine_snapshot_payload(&base, outside.to_str().expect("valid utf8 path")).is_err(),
             "payload outside the store must be rejected"
