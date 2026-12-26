@@ -9,6 +9,9 @@ use serde::Serialize;
 
 use super::infra::{is_symlink, validate_path, validate_path_in_workspace, write_file_atomically};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Serialize)]
 pub struct FileInfo {
     name: String,
@@ -139,37 +142,34 @@ pub(crate) fn fs_search_files(
     let root = validate_path_in_workspace(&path, &workspace_root)?;
     let pattern_lower = pattern.to_lowercase();
     let mut results = Vec::new();
-    search_recursive(&root, &pattern_lower, &mut results, 0, 5);
+    search_recursive(&root, &pattern_lower, &mut results, 5);
     Ok(results)
 }
 
-fn search_recursive(
-    dir: &Path,
-    pattern: &str,
-    results: &mut Vec<String>,
-    depth: usize,
-    max_depth: usize,
-) {
-    if depth > max_depth || results.len() >= 200 {
+fn search_recursive(dir: &Path, pattern: &str, results: &mut Vec<String>, remaining_depth: usize) {
+    const MAX_RESULTS: usize = 200;
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return;
-    }
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            let path = entry.path();
-            if name.contains(pattern) {
-                results.push(path.to_string_lossy().into_owned());
-                if results.len() >= 200 {
-                    return;
-                }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.contains(pattern) {
+            results.push(entry.path().to_string_lossy().into_owned());
+            if results.len() >= MAX_RESULTS {
+                return;
             }
-            if path.is_dir()
-                && !is_symlink(&path)
-                && !name.starts_with('.')
-                && name != "node_modules"
-                && name != "target"
-            {
-                search_recursive(&path, pattern, results, depth + 1, max_depth);
+        }
+        // DirEntry::file_type does not follow symlinks and usually uses the
+        // directory entry directly, avoiding a metadata lookup per file.
+        if remaining_depth > 0
+            && !name.starts_with('.')
+            && name != "node_modules"
+            && name != "target"
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            search_recursive(&entry.path(), pattern, results, remaining_depth - 1);
+            if results.len() >= MAX_RESULTS {
+                return;
             }
         }
     }

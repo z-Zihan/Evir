@@ -5,6 +5,7 @@ import { redactLogValue } from "../../logging/redaction";
 import { logger } from "../../logging/logger";
 import { TOOL_NOT_AVAILABLE } from "../tool-executor";
 import { commandRiskLevel, describeCommandRisk } from "../../security/command-risk";
+import { searchProjectDocs } from "./project-doc-search";
 
 export const PATH_BLOCKED = "path_blocked";
 
@@ -337,14 +338,12 @@ async function searchFiles(
   }
 }
 
-const DOC_EXTENSIONS = [".md", ".mdx", ".txt", ".rst", ".adoc"];
-
 /** Project knowledge v1: deterministic full-text search over project docs
  * (markdown/ADR/README) — no vector DB, per docs/advanced-agent-capabilities-plan.md. */
 async function searchDocs(
   args: Record<string, unknown>,
   runtime: EvirRuntime,
-  _signal?: AbortSignal,
+  signal?: AbortSignal,
   call?: ToolCallContext,
 ): Promise<ToolResult> {
   if (!runtime.storage) return unavailable();
@@ -354,23 +353,16 @@ async function searchDocs(
   if (!safePath) return pathBlocked();
   try {
     const corr = { runId: runtime.agentRun?.id ?? null, ...(call ?? {}) };
-    const candidates = await runtime.storage.searchFiles(safePath, "", corr);
-    const docs = candidates.filter((file) =>
-      DOC_EXTENSIONS.some((extension) => file.toLowerCase().endsWith(extension)),
+    const output = await searchProjectDocs(
+      runtime.storage,
+      safePath,
+      parsed.data.pattern,
+      corr,
+      signal,
     );
-    const needle = parsed.data.pattern.toLowerCase();
-    const hits: string[] = [];
-    for (const doc of docs.slice(0, 200)) {
-      const content = await runtime.storage.readFile(doc, corr).catch(() => "");
-      const lines = content.split("\n");
-      lines.forEach((line, index) => {
-        if (line.toLowerCase().includes(needle) && hits.length < 80) {
-          hits.push(`${doc}:${index + 1}: ${line.trim().slice(0, 160)}`);
-        }
-      });
-    }
-    return { success: true, output: hits.join("\n") || "no matches in project docs" };
+    return { success: true, output };
   } catch (error) {
+    if (signal?.aborted) return { success: false, output: "Aborted", error: "aborted" };
     return toolError(error);
   }
 }

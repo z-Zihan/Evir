@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { buffer } from "node:stream/consumers";
 import { z } from "zod";
 import { createSpillSink, type SpillResult } from "./artifacts";
 import { resolveExistingWorkspacePath, resolveWritableWorkspacePath } from "./workspace-boundary";
@@ -42,9 +44,11 @@ function readFileTool(root: string): CliTool {
     },
     schema,
     (args) => `Read ${args.path}`,
-    async (args) => {
+    async (args, signal) => {
+      signal.throwIfAborted();
       const target = await resolveExistingWorkspacePath(root, args.path);
-      const content = await readFile(target);
+      // end is inclusive. Read one extra byte to detect overflow even if the file grows.
+      const content = await buffer(createReadStream(target, { end: MAX_BYTES, signal }));
       if (content.byteLength > MAX_BYTES) throw new Error(`File exceeds ${MAX_BYTES} bytes`);
       return content.toString("utf8");
     },
