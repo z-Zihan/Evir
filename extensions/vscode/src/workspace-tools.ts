@@ -18,6 +18,8 @@ export interface ExtensionTool {
   description: string;
   parameters: Record<string, unknown>;
   risk: ToolRisk;
+  /** Resolve the affected workspace for verification after a successful write. */
+  writeRoot?(args: unknown): string | undefined;
   execute(args: unknown, signal: AbortSignal): Promise<string>;
 }
 

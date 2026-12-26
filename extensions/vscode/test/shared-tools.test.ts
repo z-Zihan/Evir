@@ -126,7 +126,7 @@ describe("shared tool bridge", () => {
     await expect(
       run.execute({ cwd: ".", program: "npm", args: ["test"] }, new AbortController().signal),
     ).rejects.toThrow("permission_required");
-    // A tool that ran and reported failure in its output keeps the output (the model needs it).
+    // The error keeps model diagnostics separate from the failure code shown in activity.
     execute.mockResolvedValue({
       success: false,
       output: "exit_code: 1\nstderr: boom",
@@ -134,7 +134,7 @@ describe("shared tool bridge", () => {
     });
     await expect(
       run.execute({ cwd: ".", program: "npm", args: ["test"] }, new AbortController().signal),
-    ).resolves.toBe("exit_code: 1\nstderr: boom");
+    ).rejects.toMatchObject({ message: "exit_code: 1\nstderr: boom", reason: "command_failed" });
   });
 
   it("honours an aborted signal without calling the executor", async () => {

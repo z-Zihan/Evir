@@ -19,6 +19,16 @@ import {
   subagentTools,
 } from "./subagent";
 import type { ExtensionTool, ToolRisk, WorkspaceTools } from "./workspace-tools";
+import { toolFailureReason } from "./shared-tool-failure";
+import { basename } from "node:path";
+
+interface ToolOutcome {
+  content: string;
+  commandSucceeded: boolean;
+  failure?: string;
+  /** Omitted for non-writes. A null root means the write could not be located. */
+  changedRoot?: string | null;
+}
 
 export interface ApprovalRequest {
   title: string;
@@ -120,7 +130,7 @@ export class AgentRunner {
     ];
     const repeatedCalls = new Map<string, number>();
     let visible = "";
-    let changedWorkspace = false;
+    const changedRoots = new Set<string | null>();
     let successfulCommands = 0;
     const unresolved = new Map<string, string>();
 
@@ -148,7 +158,7 @@ export class AgentRunner {
       if (turn.toolCalls.length === 0) {
         const verification = await this.verificationSummary(
           tools,
-          changedWorkspace,
+          changedRoots,
           successfulCommands,
           options.signal,
         );
@@ -201,7 +211,7 @@ export class AgentRunner {
           options.permission,
           options,
         );
-        if (result.changed) changedWorkspace = true;
+        if (result.changedRoot !== undefined) changedRoots.add(result.changedRoot);
         if (result.commandSucceeded) successfulCommands += 1;
         // Only a successful retry of the same call resolves its failure; writing b.ts
         // does not make a failed write to a.ts go away.
@@ -231,7 +241,7 @@ export class AgentRunner {
     onEvent?: (event: AgentActivityEvent) => void,
     permission?: PermissionLevel,
     runOptions?: AgentRunnerRunOptions,
-  ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean; failure?: string }> {
+  ): Promise<ToolOutcome> {
     const policy = runOptions?.autoApprove ?? policyForLevel(permission ?? "ask-each");
     const tool = tools.find((candidate) => candidate.name === name);
     if (!tool) {
@@ -272,15 +282,16 @@ export class AgentRunner {
     try {
       const content = await tool.execute(args, signal);
       onEvent?.({ kind: "tool-completed", tool: tool.name });
-      return {
-        content,
-        changed: tool.risk === "write",
-        commandSucceeded: tool.risk === "execute",
-      };
+      const outcome: ToolOutcome = { content, commandSucceeded: tool.risk === "execute" };
+      if (tool.risk === "write") {
+        const singleRoot = runOptions?.workspaceNames.length === 1 ? "." : null;
+        outcome.changedRoot = tool.writeRoot ? (tool.writeRoot(args) ?? null) : singleRoot;
+      }
+      return outcome;
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "Tool execution failed.";
+      const reason = toolFailureReason(error, "Tool execution failed.");
       onEvent?.({ kind: "tool-failed", tool: tool.name, reason });
-      return failure(reason, name, reason);
+      return failure(error instanceof Error ? error.message : reason, name, reason);
     }
   }
 
@@ -292,7 +303,7 @@ export class AgentRunner {
     onEvent: ((event: AgentActivityEvent) => void) | undefined,
     permission: PermissionLevel | undefined,
     runOptions: AgentRunnerRunOptions,
-  ): Promise<{ content: string; changed: boolean; commandSucceeded: boolean; failure?: string }> {
+  ): Promise<ToolOutcome> {
     const parsed = subagentInputSchema.safeParse(args);
     if (!parsed.success)
       return failure(
@@ -331,7 +342,6 @@ export class AgentRunner {
       });
       return {
         content: report,
-        changed: false,
         commandSucceeded: false,
         ...(result.error ? { failure: `subagent "${input.description}": ${result.error}` } : {}),
       };
@@ -349,21 +359,22 @@ export class AgentRunner {
 
   private async verificationSummary(
     tools: ExtensionTool[],
-    changed: boolean,
+    changedRoots: ReadonlySet<string | null>,
     successfulCommands: number,
     signal: AbortSignal,
   ): Promise<string> {
-    if (!changed && successfulCommands === 0) return "";
+    if (!changedRoots.size && successfulCommands === 0) return "";
     const evidence: string[] = [];
-    if (changed) {
-      const gitStatus = tools.find((tool) => tool.name === "git_status");
+    const gitStatus = tools.find((tool) => tool.name === "git_status");
+    for (const root of changedRoots) {
+      if (signal.aborted) break;
+      const label = root && changedRoots.size > 1 ? `Git status (${basename(root)})` : "Git status";
       try {
-        const status = await gitStatus?.execute({}, signal);
-        evidence.push(status?.trim() ? `Git status:\n${status.trim()}` : "Git status is clean.");
+        const status = root ? await gitStatus?.execute({ path: root }, signal) : undefined;
+        if (status === undefined) evidence.push(`${label} unavailable.`);
+        else evidence.push(status.trim() ? `${label}:\n${status.trim()}` : `${label} is clean.`);
       } catch (error) {
-        evidence.push(
-          `Git status unavailable: ${error instanceof Error ? error.message : "unknown error"}`,
-        );
+        evidence.push(`${label} unavailable: ${toolFailureReason(error, "unknown error")}`);
       }
     }
     evidence.push(
@@ -454,5 +465,5 @@ function joinVisible(existing: string, addition: string): string {
 }
 
 function failure(content: string, tool: string, reason: string) {
-  return { content, changed: false, commandSucceeded: false, failure: `${tool} (${reason})` };
+  return { content, commandSucceeded: false, failure: `${tool} (${reason})` };
 }

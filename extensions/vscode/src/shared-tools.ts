@@ -14,10 +14,16 @@
  */
 import { ToolExecutor } from "../../../src/core/tools/tool-executor";
 import { createToolRegistry } from "../../../src/core/tools/tool-registry-impl";
-import { LOCAL_FILE_TOOLS } from "../../../src/core/tools/builtin/local-file-tools";
+import {
+  LOCAL_FILE_TOOLS,
+  validateWorkspacePath,
+} from "../../../src/core/tools/builtin/local-file-tools";
+import { containingRoot } from "./storage-paths";
+import path from "node:path";
 import type { PermissionContext } from "../../../src/core/security/permission-profiles";
 import type { EvirRuntime } from "../../../src/runtime/types";
 import { VSCodeWorkspaceStorage, type WorkspaceStoragePort } from "./vscode-storage-adapter";
+import { SharedToolFailure } from "./shared-tool-failure";
 import type { PermissionLevel } from "./types";
 import type { ExtensionTool, ToolRisk } from "./workspace-tools";
 import * as vscode from "vscode";
@@ -80,6 +86,16 @@ export function createSharedToolRuntime(options: SharedToolOptions): SharedToolR
   for (const tool of LOCAL_FILE_TOOLS) registry.register(tool);
   const executor = new ToolExecutor(registry);
   const readOnly = options.permission === "read-only";
+  const mostSpecificFirst = [...roots].sort((a, b) => b.length - a.length);
+
+  function writeRoot(name: string, raw: unknown) {
+    if (!raw || typeof raw !== "object") return undefined;
+    const key = name === "restore_snapshot" ? "file_path" : "path";
+    const target = (raw as Record<string, unknown>)[key];
+    if (typeof target !== "string") return undefined;
+    const file = validateWorkspacePath(target, runtime);
+    return file ? containingRoot(path.resolve(file), mostSpecificFirst) : undefined;
+  }
 
   const tools = LOCAL_FILE_TOOLS.map((tool): ExtensionTool => {
     const riskKind = riskKindOf(tool);
@@ -88,6 +104,7 @@ export function createSharedToolRuntime(options: SharedToolOptions): SharedToolR
       description: tool.description,
       parameters: tool.schema,
       risk: riskKind,
+      ...(riskKind === "write" ? { writeRoot: (raw: unknown) => writeRoot(tool.name, raw) } : {}),
       async execute(raw: unknown, signal: AbortSignal): Promise<string> {
         const args = (raw ?? {}) as Record<string, unknown>;
         if (signal.aborted) throw new Error("Tool execution cancelled");
@@ -98,9 +115,7 @@ export function createSharedToolRuntime(options: SharedToolOptions): SharedToolR
         // The runner already enforced the approval card for this call, so satisfy the desktop
         // gate; the desktop gate would otherwise ask again for L3/L4 regardless of our level.
         const result = await executor.execute(tool.name, args, runtime, true, signal, context);
-        if (result.error && !result.success && result.output.length === 0) {
-          throw new Error(result.error);
-        }
+        if (!result.success) throw new SharedToolFailure(result);
         return result.output;
       },
     };
