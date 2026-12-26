@@ -32,6 +32,8 @@ export type EntityName =
   | "settings";
 
 export interface StoragePort {
+  /** Optional native full-text search. Validate the candidate set before scoring. */
+  searchKnowledge?(tokens: readonly string[], baseIds: readonly string[]): Promise<unknown>;
   read<T>(entity: EntityName, id: string): Promise<T | undefined>;
   readAll<T>(entity: EntityName): Promise<T[]>;
   write<T>(entity: EntityName, id: string, data: T): Promise<void>;

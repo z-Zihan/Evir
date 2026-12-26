@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DesktopStructuredStorageAdapter } from "../../../runtime/desktop-storage-adapter";
 import { FtsKnowledgeRetriever } from "../fts-retrieval";
 import { KeywordKnowledgeRetriever, tokenize } from "../retrieval";
 import type { StoragePort } from "../../storage/storage-port";
@@ -19,7 +20,7 @@ import type {
 const invokeMock = vi.fn();
 
 afterEach(() => {
-  invokeMock.mockClear();
+  invokeMock.mockReset();
 });
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -43,7 +44,9 @@ function source(id: string, baseId: string): KnowledgeSourceRecord {
     indexingState: "idle",
     createdAt: 1,
     updatedAt: 1,
-  } as KnowledgeSourceRecord;
+    docCount: 1,
+    chunkCount: 1,
+  };
 }
 
 function document(id: string, baseId: string, title: string): KnowledgeDocumentRecord {
@@ -74,8 +77,11 @@ function chunk(id: string, baseId: string, heading: string, text: string): Knowl
 
 function storage(
   rows: Partial<Record<"bases" | "sources" | "documents" | "chunks", unknown[]>>,
+  nativeSearch = true,
 ): StoragePort {
+  const native = new DesktopStructuredStorageAdapter();
   return {
+    ...(nativeSearch ? { searchKnowledge: native.searchKnowledge.bind(native) } : {}),
     readAll: (entity: string) => {
       const table = (
         {
@@ -102,8 +108,13 @@ describe("tokenize (shared)", () => {
 
 describe("FtsKnowledgeRetriever (KNOW-2)", () => {
   it("scores the DB-prefiltered candidate set with keyword semantics", async () => {
-    (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
-    invokeMock.mockResolvedValue(["c1"]);
+    invokeMock.mockResolvedValue({
+      searched: true,
+      bases: [base("b1")],
+      sources: [source("s-b1", "b1")],
+      documents: [document("d-b1", "b1", "Deploy guide")],
+      chunks: [chunk("c1", "b1", "Deploy", "database indexing strategy for deployment")],
+    });
 
     const store = storage({
       bases: [base("b1")],
@@ -115,6 +126,7 @@ describe("FtsKnowledgeRetriever (KNOW-2)", () => {
       ],
     });
 
+    const readAll = vi.spyOn(store, "readAll");
     const retriever = new FtsKnowledgeRetriever();
     const result = await retriever.retrieve(store, {
       baseIds: ["b1"],
@@ -124,17 +136,22 @@ describe("FtsKnowledgeRetriever (KNOW-2)", () => {
     expect(result.results).toHaveLength(1);
     expect(result.results[0]?.chunk.id).toBe("c1");
     expect(result.context).toContain("Deploy guide");
+    expect(readAll).not.toHaveBeenCalled();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(invokeMock).toHaveBeenCalledWith(
       "knowledge_fts_search",
       expect.objectContaining({ baseIds: ["b1"] }),
     );
-
-    delete (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
   it("an empty candidate set is an honest no-result (searched, nothing matched)", async () => {
-    (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
-    invokeMock.mockResolvedValue([]);
+    invokeMock.mockResolvedValue({
+      searched: true,
+      bases: [],
+      sources: [],
+      documents: [],
+      chunks: [],
+    });
 
     const store = storage({
       bases: [base("b1")],
@@ -148,18 +165,47 @@ describe("FtsKnowledgeRetriever (KNOW-2)", () => {
     });
     expect(result.noResult).toBe(true);
     expect(result.results).toHaveLength(0);
-
-    delete (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
+  it.each([true, false])(
+    "matches keyword no-result semantics when only disabled bases have hits (another base enabled: %s)",
+    async (enabled) => {
+      const store = storage({
+        bases: [
+          { ...base("b1"), enabled: false },
+          { ...base("b2"), enabled },
+        ],
+        sources: [source("s-b1", "b1")],
+        documents: [document("d-b1", "b1", "Private")],
+        chunks: [chunk("c1", "b1", "Deploy", "deployment guide")],
+      });
+      const query = { baseIds: ["b1", "b2"], query: "deployment" };
+      const expected = await new KeywordKnowledgeRetriever().retrieve(store, query);
+      expect(expected.noResult).toBe(enabled);
+      const readAll = vi.spyOn(store, "readAll");
+      invokeMock.mockResolvedValueOnce({
+        searched: enabled,
+        bases: [],
+        sources: [],
+        documents: [],
+        chunks: [],
+      });
+      await expect(new FtsKnowledgeRetriever().retrieve(store, query)).resolves.toEqual(expected);
+      expect(readAll).not.toHaveBeenCalled();
+      expect(invokeMock).toHaveBeenCalledOnce();
+    },
+  );
+
   it("non-desktop runtimes delegate to the keyword retriever (capability branch)", async () => {
-    // No __TAURI_INTERNALS__: pure delegation, no invoke.
-    const store = storage({
-      bases: [base("b1")],
-      sources: [source("s-b1", "b1")],
-      documents: [document("d-b1", "b1", "Guide")],
-      chunks: [chunk("c1", "b1", "Deploy", "database indexing strategy")],
-    });
+    const store = storage(
+      {
+        bases: [base("b1")],
+        sources: [source("s-b1", "b1")],
+        documents: [document("d-b1", "b1", "Guide")],
+        chunks: [chunk("c1", "b1", "Deploy", "database indexing strategy")],
+      },
+      false,
+    );
     const spy = vi.spyOn(KeywordKnowledgeRetriever.prototype, "retrieve");
     const result = await new FtsKnowledgeRetriever().retrieve(store, {
       baseIds: ["b1"],
@@ -172,7 +218,6 @@ describe("FtsKnowledgeRetriever (KNOW-2)", () => {
   });
 
   it("an FTS failure falls back to the keyword scan instead of faking no-result", async () => {
-    (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     invokeMock.mockRejectedValue(new Error("ipc stall"));
 
     const store = storage({
@@ -187,7 +232,60 @@ describe("FtsKnowledgeRetriever (KNOW-2)", () => {
     });
     expect(result.noResult).toBe(false);
     expect(result.results[0]?.chunk.id).toBe("c1");
+  });
 
-    delete (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  it("uses legacy ready sources but rejects mismatched or disabled references", async () => {
+    const rows = {
+      searched: true,
+      bases: [base("b1")],
+      sources: [{ id: "s-b1", baseId: "b1", title: "Legacy", enabled: true, status: "ready" }],
+      documents: [document("d-b1", "b1", "Guide")],
+      chunks: [chunk("c1", "b1", "Deploy", "database indexing strategy")],
+    };
+    const store = storage({});
+    const readAll = vi.spyOn(store, "readAll");
+    const retriever = new FtsKnowledgeRetriever();
+    const search = () => retriever.retrieve(store, { baseIds: ["b1"], query: "database" });
+    invokeMock.mockResolvedValueOnce(rows);
+    expect((await search()).results[0]?.sourceTitle).toBe("Legacy");
+    for (const change of [
+      { sources: [{ ...source("s-b1", "b1"), enabled: false }] },
+      { sources: [source("s-b1", "another-base")] },
+      { documents: [document("d-b1", "another-base", "Private")] },
+      { documents: [{ ...document("d-b1", "b1", "Private"), sourceId: "other" }] },
+    ]) {
+      invokeMock.mockResolvedValueOnce({ ...rows, ...change });
+      expect(await search()).toEqual({ context: "", results: [], noResult: true });
+    }
+    expect(readAll).not.toHaveBeenCalled();
+  });
+
+  it("rescans when the host returns an incompatible payload", async () => {
+    invokeMock.mockResolvedValueOnce(["c1"]);
+    const store = storage({
+      bases: [base("b1")],
+      sources: [source("s-b1", "b1")],
+      documents: [document("d-b1", "b1", "Guide")],
+      chunks: [chunk("c1", "b1", "Deploy", "database indexing strategy")],
+    });
+    const result = await new FtsKnowledgeRetriever().retrieve(store, {
+      baseIds: ["b1"],
+      query: "database",
+    });
+    expect(result.results[0]?.chunk.id).toBe("c1");
+  });
+
+  it("skips storage entirely for stop words in both retrieval paths", async () => {
+    for (const native of [true, false]) {
+      const store = storage({}, native);
+      const readAll = vi.spyOn(store, "readAll");
+      const result = await new FtsKnowledgeRetriever().retrieve(store, {
+        baseIds: ["b1"],
+        query: "the and for",
+      });
+      expect(result.noResult).toBe(false);
+      expect(readAll).not.toHaveBeenCalled();
+    }
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 });

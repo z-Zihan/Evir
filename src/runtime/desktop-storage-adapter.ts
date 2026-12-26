@@ -158,37 +158,45 @@ export function invokeIdempotentWithRetry<T>(label: string, run: () => Promise<T
   return invokeReadWithRetry(label, run);
 }
 
+// Promise.race leaves the losing timer running, which would also log a
+// spurious timeout for a mutation that already finished.
+async function withIpcDeadline<T>(
+  run: () => Promise<T>,
+  timeoutMs: number,
+  timeoutError: () => Error,
+): Promise<T> {
+  const pending = run();
+  let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = globalThis.setTimeout(() => reject(timeoutError()), timeoutMs);
+  });
+  try {
+    return await Promise.race([pending, deadline]);
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 /**
  * Mutating IPC calls cannot be blindly re-issued, so they get a timeout with
  * a descriptive error instead of a retry; callers that own a reconciliation
  * channel (status events / polling) recover the true outcome from it.
  */
-export async function invokeMutatingWithTimeout<T>(
+export function invokeMutatingWithTimeout<T>(
   label: string,
   run: () => Promise<T>,
   timeoutMs = 15_000,
 ): Promise<T> {
   const startedAt = Date.now();
-  try {
-    return await Promise.race([
-      run(),
-      new Promise<never>((_, reject) =>
-        globalThis.setTimeout(() => {
-          logger.warn("runtime", "desktop.ipc.mutating-timeout", {
-            command: label,
-            durationMs: Date.now() - startedAt,
-          });
-          reject(
-            new Error(
-              `${label} did not answer within ${timeoutMs / 1000}s (known macOS custom-scheme IPC stall, tauri#7662). If the action actually completed, status syncs from events/polling.`,
-            ),
-          );
-        }, timeoutMs),
-      ),
-    ]);
-  } finally {
-    ipcRetryStore.end(label);
-  }
+  return withIpcDeadline(run, timeoutMs, () => {
+    logger.warn("runtime", "desktop.ipc.mutating-timeout", {
+      command: label,
+      durationMs: Date.now() - startedAt,
+    });
+    return new Error(
+      `${label} did not answer within ${timeoutMs / 1000}s (known macOS custom-scheme IPC stall, tauri#7662). If the action actually completed, status syncs from events/polling.`,
+    );
+  });
 }
 
 /**
@@ -254,60 +262,41 @@ async function invokeReadWithRetry<T>(
   corr?: IpcCorrelation,
 ): Promise<T> {
   class IpcReadTimeout extends Error {}
-  let timedOut = false;
-  for (let attempt = 1; attempt <= IPC_READ_MAX_ATTEMPTS; attempt += 1) {
-    const startedAt = Date.now();
-    try {
-      const result = await Promise.race([
-        run(),
-        new Promise<never>((_, reject) =>
-          globalThis.setTimeout(
-            () => reject(new IpcReadTimeout(`ipc read ${label} timed out (attempt ${attempt})`)),
-            IPC_READ_ATTEMPT_TIMEOUT_MS,
-          ),
-        ),
-      ]);
-      const durationMs = Date.now() - startedAt;
-      if (timedOut) {
-        logger.warn("runtime", "desktop.ipc.retry-recovered", {
-          ...ipcFields(label, attempt, durationMs, corr),
-        });
-        ipcRetryStore.end(corr?.toolCallId ?? label);
-      } else {
-        logger.debug("runtime", "desktop.ipc.duration", {
-          ...ipcFields(label, attempt, durationMs, corr),
-        });
-      }
-      return result;
-    } catch (error) {
-      const durationMs = Date.now() - startedAt;
-      // Real command failures reject immediately with the handler's error —
-      // surface those on the first attempt. Only the platform stall (our
-      // timeout) justifies re-issuing the read.
-      if (!(error instanceof IpcReadTimeout)) throw error;
-      timedOut = true;
-      logger.warn("runtime", "desktop.ipc.timeout", {
-        ...ipcFields(label, attempt, durationMs, corr),
-      });
-      if (attempt < IPC_READ_MAX_ATTEMPTS) {
-        logger.warn("runtime", "desktop.ipc.retry", {
-          ...ipcFields(label, attempt, durationMs, corr),
-        });
-        ipcRetryStore.begin(corr?.toolCallId ?? label, {
+  const retryKey = corr?.toolCallId ?? label;
+  let retrying = false;
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      const startedAt = Date.now();
+      try {
+        const result = await withIpcDeadline(
+          run,
+          IPC_READ_ATTEMPT_TIMEOUT_MS,
+          () => new IpcReadTimeout(`ipc read ${label} timed out (attempt ${attempt})`),
+        );
+        const fields = ipcFields(label, attempt, Date.now() - startedAt, corr);
+        if (retrying) logger.warn("runtime", "desktop.ipc.retry-recovered", fields);
+        else logger.debug("runtime", "desktop.ipc.duration", fields);
+        return result;
+      } catch (error) {
+        // Only a deadline expiry justifies retrying. Propagate real command errors as-is.
+        if (!(error instanceof IpcReadTimeout)) throw error;
+        const fields = ipcFields(label, attempt, Date.now() - startedAt, corr);
+        logger.warn("runtime", "desktop.ipc.timeout", fields);
+        if (attempt >= IPC_READ_MAX_ATTEMPTS) throw error;
+        logger.warn("runtime", "desktop.ipc.retry", fields);
+        retrying = true;
+        ipcRetryStore.begin(retryKey, {
           command: label,
           attempt,
           maxAttempts: IPC_READ_MAX_ATTEMPTS,
           ...(corr ?? {}),
         });
         await new Promise((resolve) => globalThis.setTimeout(resolve, 250 * attempt));
-      } else {
-        ipcRetryStore.end(corr?.toolCallId ?? label);
-        throw error;
       }
     }
+  } finally {
+    if (retrying) ipcRetryStore.end(retryKey);
   }
-  ipcRetryStore.end(corr?.toolCallId ?? label);
-  throw new Error(`ipc read ${label} failed`);
 }
 
 /**
@@ -459,6 +448,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export class DesktopStructuredStorageAdapter implements StoragePort {
+  searchKnowledge(tokens: readonly string[], baseIds: readonly string[]): Promise<unknown> {
+    return invokeIdempotentWithRetry("knowledge_fts_search", () =>
+      invoke("knowledge_fts_search", { tokens, baseIds }),
+    );
+  }
+
   read<T>(entity: EntityName, id: string): Promise<T | undefined> {
     return invoke<T | null>("entity_get", { entity, id }).then((value) => value ?? undefined);
   }

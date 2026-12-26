@@ -257,13 +257,12 @@ export class KnowledgeRepository {
       // NOT rewrite (same location ⇒ same deterministic id ⇒ write wins, and
       // must never be deleted afterwards inside the same transaction).
       const newDocumentIds = new Set(documentRecords.map((record) => record.id));
+      const newChunkIds = new Set(chunkRecords.map((record) => record.id));
       const previousArtifacts = await this.sourceArtifacts(source.id);
       const supersededDocumentIds = previousArtifacts.documentIds.filter(
         (id) => !newDocumentIds.has(id),
       );
-      const supersededChunkIds = previousArtifacts.chunkIds.filter(
-        (id) => !chunkRecords.some((chunk) => chunk.id === id),
-      );
+      const supersededChunkIds = previousArtifacts.chunkIds.filter((id) => !newChunkIds.has(id));
 
       const currentSource =
         (await this.storage.read<KnowledgeSourceRecord>("knowledge_sources", source.id)) ?? source;

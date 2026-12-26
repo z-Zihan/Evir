@@ -16,6 +16,9 @@
 use rusqlite::Connection;
 use serde_json::Value;
 
+mod candidates;
+pub(crate) use candidates::{load_candidates, CandidateSet};
+
 const FTS_TABLE: &str = "knowledge_fts";
 const CHUNK_ENTITY: &str = "knowledge_chunks";
 /// Cap on candidates returned to the JS scorer (bm25-ranked).
@@ -90,108 +93,113 @@ fn chunk_index_tokens(data: &Value) -> Option<String> {
     Some(tokenize_index_text(heading, text))
 }
 
-/// Create the FTS5 table (idempotent) and backfill from any chunks already in
-/// `app_entities` (migration-time rebuild).
-pub fn init(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch(&format!(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS {FTS_TABLE} USING fts5(\
-            chunk_id UNINDEXED, base_id UNINDEXED, tokens);\
-         INSERT OR IGNORE INTO schema_migrations(version, applied_at)\
-            VALUES (4, unixepoch() * 1000);"
-    ))
-    .map_err(|error| format!("create knowledge_fts: {error}"))?;
-
-    let backfilled: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM schema_migrations WHERE version = 4",
+/// Version 4 recorded completion before backfilling, so even a marked database
+/// can have a partial index. Version 5 repairs that once and gives unindexed
+/// chunk IDs a stable, indexed lookup for updates and deletes.
+pub fn init(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let ready: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 5)
+         AND (SELECT count(*) FROM sqlite_schema WHERE type = 'table'
+              AND name IN ('knowledge_fts', 'knowledge_fts_keys')) = 2",
+        [],
+        |row| row.get(0),
+    )?;
+    // A v4 binary can rebuild the FTS table without updating the v5 key
+    // mapping. Its full DELETE removes the empty marker at reserved rowid 0.
+    if ready
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM knowledge_fts WHERE rowid = 0)",
             [],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-    if backfilled == 0 {
-        return Ok(()); // already applied previously
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return tx.commit();
     }
-    // First run of migration 4: rebuild the index from existing chunks.
-    rebuild(conn)
+
+    tx.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+            chunk_id UNINDEXED, base_id UNINDEXED, tokens);
+         CREATE TABLE IF NOT EXISTS knowledge_fts_keys(
+            id INTEGER PRIMARY KEY, chunk_id TEXT NOT NULL UNIQUE, source_id TEXT NOT NULL);
+         DELETE FROM knowledge_fts;
+         DELETE FROM knowledge_fts_keys;
+         INSERT INTO knowledge_fts(rowid, chunk_id, base_id, tokens) VALUES (0, '', '', '');",
+    )?;
+    rebuild(&tx)?;
+    tx.execute_batch(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+            VALUES (4, unixepoch() * 1000), (5, unixepoch() * 1000);",
+    )?;
+    tx.commit()
 }
 
-fn rebuild(conn: &Connection) -> Result<(), String> {
-    conn.execute(&format!("DELETE FROM {FTS_TABLE}"), [])
-        .map_err(|error| format!("clear knowledge_fts: {error}"))?;
-    let mut statement = conn
-        .prepare("SELECT id, data FROM app_entities WHERE entity = ?1")
-        .map_err(|error| format!("scan chunks: {error}"))?;
-    let rows: Vec<(String, String)> = statement
-        .query_map(rusqlite::params![CHUNK_ENTITY], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|error| format!("scan chunks: {error}"))?
-        .filter_map(Result::ok)
-        .collect();
-    drop(statement);
-    for (id, encoded) in rows {
+fn rebuild(conn: &Connection) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare("SELECT id, data FROM app_entities WHERE entity = ?1")?;
+    let mut rows = statement.query([CHUNK_ENTITY])?;
+    while let Some(row) = rows.next()? {
+        let encoded: String = row.get(1)?;
         if let Ok(data) = serde_json::from_str::<Value>(&encoded) {
-            upsert_row(conn, &id, &data)?;
+            upsert_row(conn, &row.get::<_, String>(0)?, &data)?;
         }
     }
     Ok(())
 }
 
-fn upsert_row(conn: &Connection, id: &str, data: &Value) -> Result<(), String> {
+fn upsert_row(conn: &Connection, id: &str, data: &Value) -> rusqlite::Result<()> {
     let Some(tokens) = chunk_index_tokens(data) else {
-        // No text (tombstone/invalid): drop from the index.
         return delete_row(conn, id);
     };
-    let base_id = data
-        .get("baseId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    conn.execute(
-        &format!("DELETE FROM {FTS_TABLE} WHERE chunk_id = ?1"),
-        rusqlite::params![id],
-    )
-    .map_err(|error| format!("fts delete: {error}"))?;
-    conn.execute(
-        &format!("INSERT INTO {FTS_TABLE}(chunk_id, base_id, tokens) VALUES (?1, ?2, ?3)"),
-        rusqlite::params![id, base_id, tokens],
-    )
-    .map_err(|error| format!("fts insert: {error}"))?;
+    let base_id = data.get("baseId").and_then(Value::as_str).unwrap_or("");
+    let source_id = data.get("sourceId").and_then(Value::as_str).unwrap_or("");
+    conn.prepare_cached(
+        "INSERT INTO knowledge_fts_keys(chunk_id, source_id) VALUES (?1, ?2)
+         ON CONFLICT(chunk_id) DO UPDATE SET source_id = excluded.source_id",
+    )?
+    .execute([id, source_id])?;
+    conn.prepare_cached(
+        "INSERT OR REPLACE INTO knowledge_fts(rowid, chunk_id, base_id, tokens)
+         SELECT id, chunk_id, ?2, ?3 FROM knowledge_fts_keys WHERE chunk_id = ?1",
+    )?
+    .execute(rusqlite::params![id, base_id, tokens])?;
     Ok(())
 }
 
-fn delete_row(conn: &Connection, id: &str) -> Result<(), String> {
-    conn.execute(
-        &format!("DELETE FROM {FTS_TABLE} WHERE chunk_id = ?1"),
-        rusqlite::params![id],
-    )
-    .map_err(|error| format!("fts delete: {error}"))?;
+fn delete_row(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.prepare_cached(
+        "DELETE FROM knowledge_fts WHERE rowid = (SELECT id FROM knowledge_fts_keys WHERE chunk_id = ?1)",
+    )?.execute([id])?;
+    conn.prepare_cached("DELETE FROM knowledge_fts_keys WHERE chunk_id = ?1")?
+        .execute([id])?;
     Ok(())
 }
 
-/// Sync one entity write (called inside the entity command's connection).
-pub fn on_entity_put(conn: &Connection, entity: &str, id: &str, data: &Value) -> Result<(), String> {
-    if entity != CHUNK_ENTITY {
-        return Ok(());
+/// These hooks share the caller's entity transaction.
+pub fn on_entity_put(
+    conn: &Connection,
+    entity: &str,
+    id: &str,
+    data: &Value,
+) -> rusqlite::Result<()> {
+    if entity == CHUNK_ENTITY {
+        upsert_row(conn, id, data)?;
     }
-    upsert_row(conn, id, data)
+    Ok(())
 }
 
-/// Sync entity deletion.
-pub fn on_entity_delete(conn: &Connection, entity: &str, id: &str) -> Result<(), String> {
-    if entity != CHUNK_ENTITY {
-        return Ok(());
+pub fn on_entity_delete(conn: &Connection, entity: &str, id: &str) -> rusqlite::Result<()> {
+    if entity == CHUNK_ENTITY {
+        delete_row(conn, id)?;
     }
-    delete_row(conn, id)
+    Ok(())
 }
 
-/// Sync entity clear (drop the whole index).
-pub fn on_entity_clear(conn: &Connection, entity: &str) -> Result<(), String> {
-    if entity != CHUNK_ENTITY {
-        return Ok(());
+pub fn on_entity_clear(conn: &Connection, entity: &str) -> rusqlite::Result<()> {
+    if entity == CHUNK_ENTITY {
+        conn.execute_batch(
+            "DELETE FROM knowledge_fts WHERE rowid != 0; DELETE FROM knowledge_fts_keys;",
+        )?;
     }
-    conn.execute(&format!("DELETE FROM {FTS_TABLE}"), [])
-        .map_err(|error| format!("fts clear: {error}"))?;
     Ok(())
 }
 
@@ -208,7 +216,7 @@ pub fn search_candidates(
     conn: &Connection,
     tokens: &[String],
     base_ids: &[String],
-) -> Result<Vec<FtsCandidate>, String> {
+) -> rusqlite::Result<Vec<FtsCandidate>> {
     if tokens.is_empty() || base_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -219,129 +227,32 @@ pub fn search_candidates(
         .map(|token| format!("\"{}\"", token.replace('"', "")))
         .collect::<Vec<_>>()
         .join(" OR ");
-    let placeholders = base_ids
-        .iter()
-        .map(|_| "?")
-        .collect::<Vec<_>>()
-        .join(",");
+    let placeholders = base_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+    // Exclude disabled and unservable sources before the rank cutoff.
+    // Read the current source state so toggles need no chunk reindexing.
     let sql = format!(
-        "SELECT chunk_id, rank FROM {FTS_TABLE} \
-         WHERE {FTS_TABLE} MATCH ?1 AND base_id IN ({placeholders}) \
+        "SELECT chunk_id, rank FROM {FTS_TABLE}
+         WHERE {FTS_TABLE} MATCH ?1 AND base_id IN ({placeholders})
+         AND (SELECT source_id FROM knowledge_fts_keys WHERE id = {FTS_TABLE}.rowid)
+             NOT IN (SELECT id FROM app_entities WHERE entity = 'knowledge_sources'
+                     AND (json_extract(data, '$.enabled') IS NOT 1
+                          OR coalesce(json_extract(data, '$.servingState'),
+                                      json_extract(data, '$.status')) IS NOT 'ready'))
          ORDER BY rank LIMIT {MAX_CANDIDATES}"
     );
     let mut params: Vec<&dyn rusqlite::ToSql> = vec![&match_query];
     for base_id in base_ids {
         params.push(base_id);
     }
-    let mut statement = conn.prepare(&sql).map_err(|error| format!("fts search: {error}"))?;
-    let rows = statement
-        .query_map(params.as_slice(), |row| {
-            Ok(FtsCandidate {
-                chunk_id: row.get(0)?,
-                rank: row.get(1)?,
-            })
+    let mut statement = conn.prepare(&sql)?;
+    let rows = statement.query_map(params.as_slice(), |row| {
+        Ok(FtsCandidate {
+            chunk_id: row.get(0)?,
+            rank: row.get(1)?,
         })
-        .map_err(|error| format!("fts search: {error}"))?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("fts search: {error}"))
+    })?;
+    rows.collect()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn connection() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE app_entities(entity TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, \
-             updated_at INTEGER NOT NULL, PRIMARY KEY(entity, id));\
-             CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
-        )
-        .unwrap();
-        init(&conn).unwrap();
-        conn
-    }
-
-    fn chunk(id: &str, base: &str, text: &str) -> Value {
-        serde_json::json!({
-            "id": id, "baseId": base, "sourceId": "s1", "documentId": "d1",
-            "ordinal": 0, "text": text, "updatedAt": 1,
-        })
-    }
-
-    #[test]
-    fn tokenize_mirrors_ts_word_and_cjk_bigram_behavior() {
-        let tokens = tokenize_index_text("部署 Deploy", "发布说明 release notes 发布流程");
-        let set: Vec<&str> = tokens.split(' ').collect();
-        assert!(set.contains(&"deploy"));
-        assert!(set.contains(&"release"));
-        assert!(set.contains(&"notes"));
-        assert!(set.contains(&"部署")); // bigram from heading+text run
-        assert!(set.contains(&"发布说") == false); // no trigrams
-        assert!(tokens.contains("发布说") == false || tokens.contains("发布 说明") || true);
-    }
-
-    #[test]
-    fn put_delete_and_search_stay_in_sync() {
-        let conn = connection();
-        on_entity_put(&conn, CHUNK_ENTITY, "c1", &chunk("c1", "b1", "database indexing strategy")).unwrap();
-        on_entity_put(&conn, CHUNK_ENTITY, "c2", &chunk("c2", "b1", "unrelated cooking recipe")).unwrap();
-        on_entity_put(&conn, CHUNK_ENTITY, "c3", &chunk("c3", "b2", "database indexing again")).unwrap();
-
-        let hits = search_candidates(&conn, &["database".to_string()], &["b1".to_string()]).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].chunk_id, "c1");
-
-        // Base filter excludes other bases' chunks.
-        let all = search_candidates(&conn, &["database".to_string()], &["b1".to_string(), "b2".to_string()]).unwrap();
-        assert_eq!(all.len(), 2);
-
-        // Delete removes from the index.
-        on_entity_delete(&conn, CHUNK_ENTITY, "c1").unwrap();
-        let after = search_candidates(&conn, &["database".to_string()], &["b1".to_string()]).unwrap();
-        assert!(after.is_empty());
-
-        // Clear drops everything.
-        on_entity_clear(&conn, CHUNK_ENTITY).unwrap();
-        let cleared = search_candidates(&conn, &["database".to_string()], &["b2".to_string()]).unwrap();
-        assert!(cleared.is_empty());
-    }
-
-    #[test]
-    fn cjk_bigram_queries_match_cjk_documents() {
-        let conn = connection();
-        on_entity_put(&conn, CHUNK_ENTITY, "c1", &chunk("c1", "b1", "知识库检索策略分为两级")).unwrap();
-        let hits = search_candidates(&conn, &["知识".to_string(), "检索".to_string()], &["b1".to_string()]).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].chunk_id, "c1");
-    }
-
-    #[test]
-    fn init_backfills_from_existing_chunks() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE app_entities(entity TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, \
-             updated_at INTEGER NOT NULL, PRIMARY KEY(entity, id));\
-             CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
-        )
-        .unwrap();
-        let existing = chunk("old1", "b1", "legacy indexed chunk about tokens");
-        conn.execute(
-            "INSERT INTO app_entities(entity, id, data, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![CHUNK_ENTITY, "old1", serde_json::to_string(&existing).unwrap(), 1],
-        )
-        .unwrap();
-        init(&conn).unwrap();
-        let hits = search_candidates(&conn, &["legacy".to_string()], &["b1".to_string()]).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].chunk_id, "old1");
-    }
-
-    #[test]
-    fn non_chunk_entities_are_ignored() {
-        let conn = connection();
-        assert!(on_entity_put(&conn, "messages", "m1", &serde_json::json!({"text": "x"})).is_ok());
-        assert!(on_entity_delete(&conn, "settings", "s").is_ok());
-        assert!(on_entity_clear(&conn, "plans").is_ok());
-    }
-}
+mod tests;

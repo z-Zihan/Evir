@@ -56,11 +56,12 @@ export const knowledgeSourceSchema = z.object({
 });
 export type KnowledgeSourceRecord = z.output<typeof knowledgeSourceSchema>;
 
+export type KnowledgeServingState = Pick<KnowledgeSourceRecord, "enabled" | "status"> & {
+  servingState?: KnowledgeSourceRecord["servingState"] | undefined;
+};
+
 /** Can this source's persisted index be searched right now? (§26-§31) */
-export function sourceIsServable(
-  source: Pick<KnowledgeSourceRecord, "enabled"> &
-    Partial<Pick<KnowledgeSourceRecord, "servingState" | "status">>,
-): boolean {
+export function sourceIsServable(source: KnowledgeServingState): boolean {
   if (typeof source.servingState === "string") return source.servingState === "ready";
   return source.status === "ready";
 }

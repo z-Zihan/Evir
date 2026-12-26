@@ -41,16 +41,15 @@ pub(crate) use infra::validate_path_in_workspace;
 pub(crate) use entities::{
     __cmd__db_init, __cmd__db_query, __cmd__db_update, __cmd__entity_apply, __cmd__entity_clear,
     __cmd__entity_delete, __cmd__entity_delete_many, __cmd__entity_get, __cmd__entity_list,
-    __cmd__entity_put, __cmd__entity_put_many, __tauri_command_name_db_init,
-    __tauri_command_name_db_query, __tauri_command_name_db_update,
+    __cmd__entity_put, __cmd__entity_put_many, __cmd__knowledge_fts_search,
+    __tauri_command_name_db_init, __tauri_command_name_db_query, __tauri_command_name_db_update,
     __tauri_command_name_entity_apply, __tauri_command_name_entity_clear,
     __tauri_command_name_entity_delete, __tauri_command_name_entity_delete_many,
     __tauri_command_name_entity_get, __tauri_command_name_entity_list,
-    __tauri_command_name_entity_put, __tauri_command_name_entity_put_many, db_init, db_query,
-    db_update, entity_apply, entity_clear, entity_delete, entity_delete_many, entity_get,
-    entity_list, entity_put, entity_put_many,
-    __cmd__knowledge_fts_search, __tauri_command_name_knowledge_fts_search,
-    knowledge_fts_search,
+    __tauri_command_name_entity_put, __tauri_command_name_entity_put_many,
+    __tauri_command_name_knowledge_fts_search, db_init, db_query, db_update, entity_apply,
+    entity_clear, entity_delete, entity_delete_many, entity_get, entity_list, entity_put,
+    entity_put_many, knowledge_fts_search,
 };
 
 // Secrets and shared Provider profiles.

@@ -140,6 +140,45 @@ describe("DesktopStorageAdapter", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
+  it("releases the read deadline on success and immediate error", async () => {
+    vi.useFakeTimers();
+    const debug = vi.spyOn(logger, "debug").mockImplementation(() => undefined);
+    try {
+      const failure = new Error("read failed");
+      vi.mocked(invoke).mockResolvedValueOnce([]).mockRejectedValueOnce(failure);
+      await expect(desktopStorage.listDir("/tmp")).resolves.toEqual([]);
+      await expect(desktopStorage.listDir("/tmp")).rejects.toBe(failure);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      debug.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the retry state and deadline if the retry returns a real error", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    try {
+      const failure = new Error("Permission denied");
+      vi.mocked(invoke)
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockRejectedValueOnce(failure);
+      const pending = desktopStorage.listDir("/tmp", { toolCallId: "call-retry" });
+      const assertion = expect(pending).rejects.toBe(failure);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(useIpcRetryStore.getState().retries["call-retry"]).toBeDefined();
+      await vi.advanceTimersByTimeAsync(250);
+      await assertion;
+      expect(invoke).toHaveBeenCalledTimes(2);
+      expect(useIpcRetryStore.getState().retries["call-retry"]).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      warn.mockRestore();
+      useIpcRetryStore.setState({ retries: {} });
+      vi.useRealTimers();
+    }
+  });
+
   it("logs desktop.ipc.duration with correlation on a successful read", async () => {
     const durationSpy = vi.spyOn(logger, "debug").mockImplementation(() => undefined);
     try {
@@ -185,6 +224,7 @@ describe("DesktopStorageAdapter", () => {
       });
       await vi.advanceTimersByTimeAsync(10_000 + 250);
       await expect(pending).resolves.toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
 
       const messages = warnSpy.mock.calls.map(([, message]) => message);
       expect(messages).toContain("desktop.ipc.timeout");
@@ -394,18 +434,41 @@ describe("invokeMutatingWithTimeout", () => {
     expect(result).toEqual({ status: "starting" });
   });
 
+  it("never logs a late timeout after a settled mutation", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    try {
+      const failure = new Error("start failed");
+      await expect(invokeMutatingWithTimeout("start", () => Promise.resolve(1))).resolves.toBe(1);
+      await expect(invokeMutatingWithTimeout("start", () => Promise.reject(failure))).rejects.toBe(
+        failure,
+      );
+      expect.soft(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("times out a stalled invoke with a descriptive, reconciling error", async () => {
     vi.useFakeTimers();
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     try {
-      const pending = invokeMutatingWithTimeout(
-        "dev_server_start",
-        () => new Promise(() => {}),
-        1_000,
-      );
+      const run = vi.fn(() => new Promise(() => undefined));
+      const pending = invokeMutatingWithTimeout("dev_server_start", run, 1_000);
       const assertion = expect(pending).rejects.toThrow(/tauri#7662/);
       await vi.advanceTimersByTimeAsync(1_100);
       await assertion;
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledExactlyOnceWith("runtime", "desktop.ipc.mutating-timeout", {
+        command: "dev_server_start",
+        durationMs: 1_000,
+      });
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
+      warn.mockRestore();
       vi.useRealTimers();
     }
   });
