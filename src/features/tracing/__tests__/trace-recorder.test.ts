@@ -2,6 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_STORED_DELTA_EVENTS,
+  MAX_VISIBLE_SEGMENT_CHARS,
+  MAX_VISIBLE_SEGMENTS,
+  MAX_VISIBLE_TOTAL_CHARS,
   TRACE_MAX_RECORDS,
   TRACE_RETENTION_DAYS,
   traceRecordSchema,
@@ -404,9 +407,81 @@ describe("TraceRecorder visible output sample (§27)", () => {
     expect(joined).toContain("[REDACTED]");
   });
 
-  it("enforces segment and total caps and flags truncation", async () => {
-    const { MAX_VISIBLE_SEGMENTS, MAX_VISIBLE_SEGMENT_CHARS, MAX_VISIBLE_TOTAL_CHARS } =
-      await import("../trace-types");
+  it.each([
+    ["sk-", "abcdef", "ghijklmnop"],
+    ["bEaReR ", "abcde", "fghijklmnop=="],
+  ])("redacts %s across deltas even when a flush splits the value", async (prefix, first, rest) => {
+    const trace = beginTrace("conversation-split");
+    trace.appendVisibleText("start " + prefix.slice(0, 2));
+    trace.appendVisibleText(prefix.slice(2) + first);
+    await trace.flush();
+    const partial = storageData.get(trace.traceId)?.visibleOutput;
+    trace.appendVisibleText(rest + " end");
+    completeTrace("conversation-split", "completed");
+    const complete = storageData.get(trace.traceId)?.visibleOutput;
+
+    expect(partial?.segments.map(({ text }) => text).join("")).toBe("start [REDACTED]");
+    expect(complete?.segments.map(({ text }) => text).join("")).toBe("start [REDACTED] end");
+    expect(complete?.totalChars).toBe(("start " + prefix + first + rest + " end").length);
+  });
+
+  it("redacts a key that spans two visible segments", () => {
+    const trace = beginTrace("conversation-boundary");
+    const prefix = "x".repeat(MAX_VISIBLE_SEGMENT_CHARS - 6) + " ";
+    trace.appendVisibleText(prefix + "sk-abcdefghijklmnop end");
+    completeTrace("conversation-boundary", "completed");
+    const sample = trace.snapshot().visibleOutput;
+    expect(sample?.segments.map(({ text }) => text).join("")).toBe(prefix + "[REDACTED] end");
+  });
+
+  it.each(["sk-", "Bearer "])("redacts %s after a word-ending delta", async (marker) => {
+    const trace = beginTrace("conversation-adjacent");
+    trace.appendVisibleText("prefix");
+    trace.appendVisibleText(marker[0] ?? "");
+    trace.appendVisibleText(marker.slice(1) + "abc");
+    await trace.flush();
+    const partial = storageData.get(trace.traceId)?.visibleOutput;
+    trace.appendVisibleText("defghijklmnop end");
+    completeTrace("conversation-adjacent", "completed");
+    const final = storageData.get(trace.traceId)?.visibleOutput;
+    expect(partial?.segments.map(({ text }) => text).join("")).toBe("prefix[REDACTED]");
+    expect(final?.segments.map(({ text }) => text).join("")).toBe("prefix[REDACTED] end");
+  });
+
+  it("preserves ordinary task identifiers across delta boundaries", () => {
+    const trace = beginTrace("conversation-task");
+    trace.appendVisibleText("task-123 ta");
+    trace.appendVisibleText("sk-with-a-long-label");
+    completeTrace("conversation-task", "completed");
+    const sample = storageData.get(trace.traceId)?.visibleOutput;
+    expect(sample?.segments.map(({ text }) => text).join("")).toBe(
+      "task-123 task-with-a-long-label",
+    );
+  });
+
+  it("limits a single large delta and keeps counting after truncation", () => {
+    const trace = beginTrace("conversation-huge-delta");
+    trace.appendVisibleText("x".repeat(10_000));
+    trace.appendVisibleText("more");
+    completeTrace("conversation-huge-delta", "completed");
+    const sample = trace.snapshot().visibleOutput;
+    expect(sample?.segments.map(({ text }) => text).join("")).toHaveLength(MAX_VISIBLE_TOTAL_CHARS);
+    expect(sample).toMatchObject({ totalChars: 10_004, truncated: true });
+  });
+
+  it("does not expose a key prefix at the truncation boundary", () => {
+    const trace = beginTrace("conversation-truncated-key");
+    trace.appendVisibleText("x".repeat(MAX_VISIBLE_TOTAL_CHARS - 8) + " sk-abcd");
+    trace.appendVisibleText("efghijklmnop");
+    completeTrace("conversation-truncated-key", "completed");
+    const sample = trace.snapshot().visibleOutput;
+    expect(sample?.truncated).toBe(true);
+    const joined = sample?.segments.map(({ text }) => text).join("") ?? "";
+    expect(joined).not.toContain("abcd");
+    expect(joined.length).toBeLessThanOrEqual(MAX_VISIBLE_TOTAL_CHARS);
+  });
+
+  it("enforces segment and total caps and flags truncation", () => {
     const trace = beginTrace("conversation-caps");
     // Far more content than the caps allow.
     for (let index = 0; index < 200; index += 1) {

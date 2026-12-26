@@ -1,20 +1,16 @@
 import {
   MAX_GAP_SAMPLE,
   MAX_STORED_DELTA_EVENTS,
-  MAX_VISIBLE_SEGMENT_CHARS,
-  MAX_VISIBLE_SEGMENTS,
-  MAX_VISIBLE_TOTAL_CHARS,
   type TraceDeltaKind,
   type TraceEventKind,
   type TraceEventRecord,
   type TraceRecord,
   type TraceToolSummary,
   type TraceApprovalSpan,
-  type TraceVisibleSegment,
 } from "./trace-types";
 import { useTraceStore } from "./trace-store";
 import { getStructuredStorage } from "../../runtime/structured-storage";
-import { redactLogValue } from "../../core/logging/redaction";
+import { VisibleOutputSample } from "./visible-output-sample";
 
 /**
  * One TraceRecorder per assistant turn. Recorders are registered per
@@ -82,9 +78,7 @@ export class TraceRecorder {
   private otherDeltaOffset = new Map<TraceDeltaKind, number>();
   // Bounded sample of the user-visible text stream (§27). Only provider
   // "text" deltas reach here — reasoning/CoT is never appended.
-  private visibleSegments: TraceVisibleSegment[] = [];
-  private visibleTotalChars = 0;
-  private visibleTruncated = false;
+  private readonly visibleSample = new VisibleOutputSample();
   private readonly persistEnabled: boolean;
 
   constructor(conversationId: string, options: TraceRecorderOptions = {}) {
@@ -185,51 +179,13 @@ export class TraceRecorder {
   }
 
   /**
-   * User-visible text sample (§27): appends a redacted slice of the visible
-   * stream into bounded segments. Only call this for provider `text` deltas —
+   * User-visible text sample (§27): every snapshot redacts across deltas
+   * before segmenting. Only call this for provider `text` deltas —
    * reasoning/CoT content must never reach this method. Caps: segment count,
    * segment length, total chars; the full text remains in the chat message.
    */
   appendVisibleText(delta: string): void {
-    if (this.finalized || delta.length === 0) return;
-    this.visibleTotalChars += delta.length;
-    let remaining = delta;
-    while (remaining.length > 0) {
-      const storedChars = this.visibleSegments.reduce(
-        (total, segment) => total + segment.text.length,
-        0,
-      );
-      if (
-        this.visibleSegments.length >= MAX_VISIBLE_SEGMENTS ||
-        storedChars >= MAX_VISIBLE_TOTAL_CHARS
-      ) {
-        this.visibleTruncated = true;
-        return;
-      }
-      const last = this.visibleSegments.at(-1);
-      const lastLen = last?.text.length ?? 0;
-      // Fill the open segment before opening a new one (segment = ≤160 chars).
-      if (last && lastLen < MAX_VISIBLE_SEGMENT_CHARS) {
-        const room = MAX_VISIBLE_SEGMENT_CHARS - lastLen;
-        const take = Math.min(room, remaining.length);
-        // Redaction can expand text; clamp so the schema's max(160) holds.
-        last.text = `${last.text}${redactLogValue(remaining.slice(0, take)) as string}`.slice(
-          0,
-          MAX_VISIBLE_SEGMENT_CHARS,
-        );
-        remaining = remaining.slice(take);
-        continue;
-      }
-      const take = Math.min(MAX_VISIBLE_SEGMENT_CHARS, remaining.length);
-      this.visibleSegments.push({
-        at: Math.round(performance.now() - this.origin),
-        text: (redactLogValue(remaining.slice(0, take)) as string).slice(
-          0,
-          MAX_VISIBLE_SEGMENT_CHARS,
-        ),
-      });
-      remaining = remaining.slice(take);
-    }
+    if (!this.finalized) this.visibleSample.append(delta, this.origin);
   }
 
   recordUsage(outputTokens: number | undefined): void {
@@ -341,10 +297,12 @@ export class TraceRecorder {
       status: status === "completed" ? "ok" : status === "failed" ? "error" : "cancelled",
     });
     this.finalized = true;
+    this.visibleSample.seal();
     void this.flush();
   }
 
   snapshot(): TraceRecord {
+    const visibleOutput = this.visibleSample.snapshot();
     const totalDurationMs = this.finalized ? this.lastAt : performance.now() - this.origin;
     const streamingDurationMs =
       this.streamingStartAt !== undefined ? totalDurationMs - this.streamingStartAt : undefined;
@@ -383,15 +341,7 @@ export class TraceRecorder {
             ],
           }
         : {}),
-      ...(this.visibleSegments.length > 0
-        ? {
-            visibleOutput: {
-              segments: this.visibleSegments.map((segment) => ({ ...segment })),
-              truncated: this.visibleTruncated,
-              totalChars: this.visibleTotalChars,
-            },
-          }
-        : {}),
+      ...(visibleOutput ? { visibleOutput } : {}),
       metrics: {
         totalDurationMs: Math.round(totalDurationMs),
         ...(this.firstTokenAt !== undefined ? { ttfbMs: Math.round(this.firstTokenAt) } : {}),

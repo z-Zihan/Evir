@@ -118,7 +118,7 @@ export interface TraceMetrics {
 /**
  * Bounded sample of the USER-VISIBLE text stream (§27): what the provider
  * returned as visible text, in arrival order with trace-relative timing.
- * Redacted at capture; capped by segment count/length. Never reasoning, never
+ * Redacted before snapshot publication and capped by segment count/length. Never reasoning, never
  * hidden CoT — only the same text the chat message already shows.
  */
 export interface TraceVisibleSegment {
