@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { _electron as electron } from "@playwright/test";
+import { _electron as electron, expect } from "@playwright/test";
 
 const extensionPath = fileURLToPath(new URL("../", import.meta.url));
 // Use the pinned test build when present; otherwise any VS Code the developer points at
@@ -273,6 +273,12 @@ try {
   await contentFrame.locator("#settings").click();
   await contentFrame.locator("#settings-dialog").waitFor({ state: "visible" });
   await iframe.screenshot({ path: screenshotPath("evir-settings") });
+  // The default 298px sidebar used to clip Feedback and hide About in English.
+  const settingsTabs = contentFrame.locator("#settings-dialog").getByRole("tab");
+  await expect(settingsTabs).toHaveCount(5);
+  for (const tab of await settingsTabs.all()) {
+    await expect(tab).toBeInViewport({ ratio: 1 });
+  }
   await contentFrame.locator("#setting-send-key").selectOption("enter");
   await contentFrame.locator("#setting-max-steps").fill("6");
   await contentFrame.locator("#setting-max-steps").press("Tab");
