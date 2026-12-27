@@ -600,7 +600,10 @@ export function SettingsDialog({ state, labels }: { state: State; labels: String
       wide
     >
       <Tabs defaultValue="conversation" className="gap-0">
-        <TabsList className="w-full justify-start overflow-x-auto rounded-none border-b border-border bg-transparent p-0 px-4">
+        <TabsList
+          aria-labelledby="settings-title"
+          className="w-full flex-wrap justify-start rounded-none border-b border-border bg-transparent p-0 px-4"
+        >
           <TabsTab value="conversation" className="shrink-0 whitespace-nowrap pt-3">
             {labels.settingsTabConversation}
           </TabsTab>
