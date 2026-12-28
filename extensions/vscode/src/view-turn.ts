@@ -217,9 +217,7 @@ export class ViewTurn {
               mode,
               autoApprove: readSettings().autoApprove,
               rules: await loadRules(),
-              ...(SkillStore.instruction(await this.stores.skills.route(input))
-                ? { skills: SkillStore.instruction(await this.stores.skills.route(input)) }
-                : {}),
+              skills: SkillStore.instruction(await this.stores.skills.route(input)),
               signal,
               onDelta,
               requestApproval: (request) => this.access.requestApproval(request, signal),
