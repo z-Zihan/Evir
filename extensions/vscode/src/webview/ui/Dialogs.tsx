@@ -479,7 +479,7 @@ export function SessionsDialog({ state, labels }: { state: State; labels: String
               </div>
               <div className="truncate text-[11px] text-muted">
                 {new Date(session.updatedAt).toLocaleString()}
-                {session.mode ? ` · ${session.mode === "agent" ? labels.agent : labels.ask}` : ""}
+                {session.mode ? ` · ${labels[session.mode]}` : ""}
                 {sessionUsageSuffix(labels, session.usage)}
               </div>
             </div>

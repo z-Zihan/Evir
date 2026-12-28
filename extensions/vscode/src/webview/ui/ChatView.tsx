@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 
 import type { Strings } from "../../localization";
 import type { ConversationMode, HostMessage, PermissionLevel } from "../../types";
@@ -55,6 +55,7 @@ export interface Actions {
 export interface LiveState {
   streamText: string;
   streamId?: string | undefined;
+  streamSessionId?: string | undefined;
   approvals: Approval[];
   activity: ActivityRow[];
   status: { text: string; level: "info" | "warning" | "error" } | null;
@@ -66,13 +67,26 @@ export const initialLive: LiveState = { streamText: "", approvals: [], activity:
 export function liveReducer(live: LiveState, message: HostMessage): LiveState {
   switch (message.type) {
     case "stream-start":
-      return { ...live, streamText: "", streamId: message.messageId, approvals: [], activity: [] };
+      return {
+        ...live,
+        streamText: "",
+        streamId: message.messageId,
+        streamSessionId: message.sessionId,
+        approvals: [],
+        activity: [],
+      };
     case "stream-delta":
       return { ...live, streamText: message.content };
     case "stream-end":
       // Only the current run's end; a replaced run's late end must not clear the new one.
       if (live.streamId !== undefined && live.streamId !== message.messageId) return live;
-      return { ...live, streamText: "", streamId: undefined, approvals: [] };
+      return {
+        ...live,
+        streamText: "",
+        streamId: undefined,
+        streamSessionId: undefined,
+        approvals: [],
+      };
     case "approval":
       return {
         ...live,
@@ -178,16 +192,20 @@ export function ChatView({
     return () => window.removeEventListener("evir-host", onHost);
   }, [state.activeSessionId]);
 
-  // Switching conversations clears in-flight UI that belonged to the previous one — but only on
-  // an explicit switch (not on every host state refresh, which may carry a different id while a
-  // mocked/late state settles).
+  // A previous conversation's stream-end is filtered out. Clear its live reply before
+  // painting the new transcript, even when the new conversation already has messages.
   const previousSession = useRef(state.activeSessionId);
-  useEffect(() => {
-    if (previousSession.current !== state.activeSessionId && state.messages.length === 0) {
+  useLayoutEffect(() => {
+    const switchedToEmpty =
+      previousSession.current !== state.activeSessionId && state.messages.length === 0;
+    if (
+      switchedToEmpty ||
+      (live.streamSessionId && live.streamSessionId !== state.activeSessionId)
+    ) {
       setLive(initialLive);
     }
     previousSession.current = state.activeSessionId;
-  }, [state.activeSessionId, state.messages.length]);
+  }, [state.activeSessionId, state.messages.length, live.streamSessionId]);
 
   const disclosure = (() => {
     if (!state.workspaceName) return labels.noWorkspace;

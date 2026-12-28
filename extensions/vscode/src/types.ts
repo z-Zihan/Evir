@@ -176,7 +176,7 @@ export type HostMessage =
         id: string;
         title: string;
         updatedAt: number;
-        mode?: string;
+        mode?: ConversationMode;
         profileId?: string;
         /** Provider-reported tokens of this conversation (absent until a call reported usage). */
         usage?: UsageTotals;

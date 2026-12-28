@@ -4,7 +4,9 @@ import type { ConversationMessage, HostMessage } from "../src/types";
 import { strings } from "../src/localization";
 
 const stream = vi.fn<ProviderClient["stream"]>();
+const route = vi.fn<(input: string) => Promise<string[]>>();
 const events: string[] = [];
+const posted: HostMessage[] = [];
 
 vi.mock("vscode", () => {
   const subscribe = () => ({ dispose: () => undefined });
@@ -29,6 +31,8 @@ vi.mock("vscode", () => {
 
 vi.mock("../src/skills", () => ({
   SkillStore: class {
+    route = route;
+    static instruction = (matches: string[]) => matches[0];
     reload = () => Promise.resolve();
     list = () => Promise.resolve([]);
     onChange = () => () => undefined;
@@ -36,6 +40,8 @@ vi.mock("../src/skills", () => ({
 }));
 vi.mock("../src/mcp-manager", () => ({
   McpManager: class {
+    activateAll = () => Promise.resolve();
+    tools = () => [];
     list = () => [];
     status = () => [];
     onChange = () => () => undefined;
@@ -59,13 +65,16 @@ vi.mock("../src/provider-client", () => ({
 }));
 
 const { EvirViewProvider } = await import("../src/evir-view-provider");
+const { ViewAgentAccess } = await import("../src/view-agent-access");
 const ask = { type: "send", text: "question", mode: "ask" };
 let provider: InstanceType<typeof EvirViewProvider>;
 let handle: (raw: unknown) => Promise<void>;
 
 beforeEach(() => {
   events.length = 0;
+  posted.length = 0;
   stream.mockReset();
+  route.mockReset().mockResolvedValue([]);
   // Keep the real conversation and usage stores. Capture each write at the VS Code boundary.
   const state = {
     get: () => undefined,
@@ -88,6 +97,7 @@ beforeEach(() => {
   };
   handle = (raw) => host.handleMessage(raw);
   host.post = (message) => {
+    posted.push(message);
     if (message.type === "state")
       events.push(`state running=${message.running} calls=${message.usage.session.calls}`);
     else if (message.type === "stream-delta") events.push(`delta: ${message.content}`);
@@ -99,6 +109,61 @@ beforeEach(() => {
 });
 
 afterEach(() => provider.dispose());
+
+it("keeps the last delta and the saved reply in the original conversation after switching", async () => {
+  stream.mockResolvedValueOnce({
+    content: "earlier",
+    toolCalls: [],
+    completed: true,
+    stopped: false,
+  });
+  await handle(ask);
+  const otherId = posted.find((message) => message.type === "state")?.activeSessionId;
+  if (!otherId) throw new Error("Missing saved conversation");
+  await provider.newConversation();
+  posted.length = 0;
+  stream.mockImplementationOnce(async (_config, _key, _history, _tools, _signal, delta) => {
+    delta("part");
+    await provider.selectSession(otherId);
+    return { content: "partial", toolCalls: [], completed: false, stopped: true };
+  });
+  await handle(ask);
+  const start = posted.find((message) => message.type === "stream-start");
+  if (!start?.sessionId) throw new Error("Missing stream session");
+  const { sessionId, messageId } = start;
+  expect(sessionId).not.toBe(otherId);
+  expect(posted.filter((message) => message.type === "stream-delta")).toEqual([
+    { type: "stream-delta", sessionId, messageId, content: "part" },
+    { type: "stream-delta", sessionId, messageId, content: "partial" },
+  ]);
+  const lastState = () => posted.filter((message) => message.type === "state").at(-1);
+  expect(lastState()?.messages.at(-1)?.content).toBe("earlier");
+  await provider.selectSession(sessionId);
+  expect(lastState()?.messages.at(-1)?.content).toBe("partial");
+});
+
+it.each(["plan", "agent"])("uses a single skill match snapshot for %s", async (mode) => {
+  const access = vi.spyOn(ViewAgentAccess.prototype, "agentAvailable").mockReturnValue(true);
+  // A reload between lookups could remove the match.
+  route.mockResolvedValueOnce(["Use the matched skill."]);
+  stream.mockResolvedValueOnce({ content: "ok", toolCalls: [], completed: true, stopped: false });
+  try {
+    await handle({ ...ask, mode });
+    expect.soft(route).toHaveBeenCalledExactlyOnceWith(ask.text);
+    const system = stream.mock.calls[0]?.[2][0];
+    expect(system).toHaveProperty("role", "system");
+    expect(system).toHaveProperty("content", expect.stringContaining("Use the matched skill."));
+  } finally {
+    access.mockRestore();
+  }
+});
+
+it("skips skill routing in Ask", async () => {
+  stream.mockResolvedValueOnce({ content: "ok", toolCalls: [], completed: true, stopped: false });
+  await handle(ask);
+  expect(stream).toHaveBeenCalledOnce();
+  expect(route).not.toHaveBeenCalled();
+});
 
 it("locks before the first await and settles usage and the transcript before unlocking", async () => {
   stream.mockImplementationOnce((_config, _key, _history, _tools, _signal, delta) => {

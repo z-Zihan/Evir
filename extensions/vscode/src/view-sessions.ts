@@ -149,7 +149,7 @@ export class ViewSessions {
         ...sessions.map((s) => ({
           label: `${s.id === this.stores.conversationStore.active()?.id ? "$(check) " : ""}${s.title || text.untitled}`,
           description: new Date(s.updatedAt).toLocaleString(),
-          detail: `${s.messages.length} ${text.messageCount}${s.mode ? ` · ${s.mode === "agent" ? text.agent : text.ask}` : ""}${s.profileId ? ` · ${this.stores.providerStore.get(s.profileId)?.name ?? s.profileId}` : ""}`,
+          detail: `${s.messages.length} ${text.messageCount}${s.mode ? ` · ${text[s.mode]}` : ""}${s.profileId ? ` · ${this.stores.providerStore.get(s.profileId)?.name ?? s.profileId}` : ""}`,
           id: s.id,
         })),
         { label: "$(add) " + text.newConversation, id: "" },

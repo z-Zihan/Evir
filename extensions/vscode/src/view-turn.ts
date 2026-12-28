@@ -169,8 +169,8 @@ export class ViewTurn {
     return { shared, runPermission };
   }
 
-  private streamDelta({ runSessionId, assistantId }: Turn, content: string): void {
-    void this.output.post({
+  private streamDelta({ runSessionId, assistantId }: Turn, content: string): Thenable<boolean> {
+    return this.output.post({
       type: "stream-delta",
       messageId: assistantId,
       content,
@@ -198,7 +198,7 @@ export class ViewTurn {
     const { signal, runSessionId } = turn;
     const { input, mode, credentials, history } = request;
     let activitySeq = 0;
-    const onDelta = (content: string) => this.streamDelta(turn, content);
+    const onDelta = (content: string) => void this.streamDelta(turn, content);
     try {
       const { shared, runPermission } = this.createRuntime(turn);
       if (mode === "agent") {
@@ -217,9 +217,7 @@ export class ViewTurn {
               mode,
               autoApprove: readSettings().autoApprove,
               rules: await loadRules(),
-              ...(SkillStore.instruction(await this.stores.skills.route(input))
-                ? { skills: SkillStore.instruction(await this.stores.skills.route(input)) }
-                : {}),
+              skills: SkillStore.instruction(await this.stores.skills.route(input)),
               signal,
               onDelta,
               requestApproval: (request) => this.access.requestApproval(request, signal),
@@ -254,7 +252,7 @@ export class ViewTurn {
       signal.aborted,
       text.stopped,
     );
-    await this.output.post({ type: "stream-delta", messageId: assistantId, content: finalContent });
+    await this.streamDelta(turn, finalContent);
     await this.stores.conversationStore.append(
       {
         id: assistantId,
