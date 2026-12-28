@@ -26,6 +26,7 @@ export type SettingsMessage =
 /** A missing model ID is the common case when testing or saving an empty form. */
 export function invalidMessageText(raw: unknown, text: Strings): string {
   const candidate = raw as { type?: unknown; config?: { modelId?: unknown } } | null;
+  if (candidate?.type === "open-link") return text.invalidLink;
   const modelId =
     typeof candidate?.config?.modelId === "string" ? candidate.config.modelId.trim() : "";
   if ((candidate?.type === "configure" || candidate?.type === "test-provider") && !modelId) {
