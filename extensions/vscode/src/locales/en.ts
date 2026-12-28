@@ -42,6 +42,7 @@ export const en = {
   stopped: "Stopped.",
   missingProvider: "Configure a provider before sending a message.",
   invalidMessage: "The extension rejected an invalid UI message.",
+  invalidLink: "Evir can only open valid HTTP or HTTPS links.",
   unexpectedError: "Evir encountered an unexpected error.",
   roleYou: "You",
   roleEvir: "Evir",

@@ -43,6 +43,7 @@ export const zh: typeof en = {
   stopped: "已停止。",
   missingProvider: "发送消息前请先配置模型服务。",
   invalidMessage: "扩展拒绝了一条无效的界面消息。",
+  invalidLink: "Evir 只能打开有效的 HTTP 或 HTTPS 链接。",
   unexpectedError: "Evir 遇到意外错误。",
   roleYou: "你",
   roleEvir: "Evir",
