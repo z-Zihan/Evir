@@ -19,24 +19,8 @@ import { Markdown } from "./Markdown";
 
 import type { Strings } from "../../localization";
 import type { ConversationMessage } from "../../types";
-
-export type ActivityRow = {
-  seq: number;
-  kind: string;
-  tool: string;
-  risk?: string | undefined;
-  approved?: boolean | undefined;
-  reason?: string | undefined;
-  /** Sub-agent delegation label (subagent-* events). */
-  label?: string | undefined;
-};
-
-export type Approval = {
-  requestId: string;
-  title: string;
-  detail: string;
-  risk: "write" | "execute";
-};
+import type { ActivityRow, Approval } from "./live-state";
+export type { ActivityRow, Approval } from "./live-state";
 
 /** Suggestion cards for the empty state — icon + prompt, like the desktop's ChatEmptyState. */
 const SUGGESTIONS: Array<{ icon: LucideIcon; pick: (labels: Strings) => string }> = [
