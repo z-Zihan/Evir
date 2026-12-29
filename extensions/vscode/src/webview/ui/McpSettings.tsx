@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, Field, Input, Select } from "./primitives";
 import { Checkbox } from "./primitives";
-import { post, type State } from "../main";
+import { post, type State } from "../host";
 import type { Strings } from "../../localization";
 
 type Draft = {

@@ -7,33 +7,23 @@ import { createRoot } from "react-dom/client";
 
 import type { Strings } from "../localization";
 import { EMPTY_TOTALS } from "../usage";
-import type { ConversationMode, HostMessage, PermissionLevel, WebviewMessage } from "../types";
+import type { ConversationMode, HostMessage, PermissionLevel } from "../types";
+import { connectHost, post, type State } from "./host";
 import { ChatView } from "./ui/ChatView";
 import { ProviderDialog, SessionsDialog, SettingsDialog, openDialog } from "./ui/Dialogs";
 import { openProviderConfig } from "./ui/open-provider-config";
 
 declare global {
   interface Window {
-    __evirQaTap?: boolean;
     __EVIR_LABELS?: Strings;
   }
-  /** Provided by VS Code in every webview. */
-  function acquireVsCodeApi(): { postMessage(message: unknown): void };
 }
 
 export /** Initial strings are injected into the HTML so the first paint is already localized. */
 const initialLabels = (window.__EVIR_LABELS ?? {}) as Strings;
-const vscode = acquireVsCodeApi();
+connectHost();
 
-function post(message: WebviewMessage): void {
-  vscode.postMessage(message);
-  if (window.__evirQaTap) window.dispatchEvent(new CustomEvent("evir-qa-out", { detail: message }));
-}
-
-export { post };
-
-/** The `state` message the host pushes; the single source of truth for the view's data. */
-export type State = Extract<HostMessage, { type: "state" }>;
+export { post, type State };
 
 const initialState: State = {
   type: "state",

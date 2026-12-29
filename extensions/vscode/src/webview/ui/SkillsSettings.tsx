@@ -4,7 +4,7 @@
  */
 import { Badge } from "@/components/ui/badge";
 import { Checkbox, Input } from "./primitives";
-import { post, type State } from "../main";
+import { post, type State } from "../host";
 import type { Strings } from "../../localization";
 import { useState } from "react";
 

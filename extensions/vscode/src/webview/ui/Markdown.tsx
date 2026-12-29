@@ -9,7 +9,7 @@ import remarkGfm from "remark-gfm";
 
 import { cn } from "@/components/ui/utils";
 
-import { post } from "../main";
+import { post } from "../host";
 
 /** Only http(s) links leave the webview; anything else is rendered as plain text. */
 function SafeLink({ href, children }: { href?: string | undefined; children?: ReactNode }) {
