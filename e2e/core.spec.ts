@@ -282,14 +282,59 @@ async function settledBoundingBox(locator: Locator, timeout = 5_000) {
 test("Desktop Agent renders the event-driven task workbench", async ({ page }, testInfo) => {
   test.skip(!isDesktop(testInfo), "Task orchestration is a Desktop capability");
   await configurePage(page);
-  // Orchestration needs a project-scoped thread; the legacy workspace provides
-  // that scope until real projects are created in this profile.
   await page.evaluate(() => {
     localStorage.setItem("evir-workspace", JSON.stringify(["/tmp/evir-fixture"]));
     localStorage.setItem("evir-workspace-current", "/tmp/evir-fixture");
   });
   await seedFixture(page);
+  const now = Date.now();
+  await page.evaluate(async (stamp) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const profile = localStorage.getItem("evir:active-profile");
+      const request = indexedDB.open(`evir:${profile && profile.length > 0 ? profile : "default"}`);
+      request.onerror = () => reject(request.error ?? new Error("Unable to open Evir test DB"));
+      request.onsuccess = () => resolve(request.result);
+    });
+    const transaction = database.transaction(["projects", "conversations"], "readwrite");
+    transaction.objectStore("projects").put({
+      id: "fixture-workbench-project",
+      displayName: "Workbench Project",
+      nameIsCustom: false,
+      rootPath: "/tmp/evir-fixture",
+      canonicalRootPath: "/tmp/evir-fixture",
+      permissionProfile: "workspace",
+      additionalAccessRoots: [],
+      createdAt: stamp,
+      updatedAt: stamp,
+      lastOpenedAt: stamp,
+    });
+    transaction.objectStore("conversations").put({
+      id: "fixture-workbench-thread",
+      title: "Workbench goal",
+      projectId: "fixture-workbench-project",
+      providerId: "fixture-provider",
+      modelId: "evir-fixture-model",
+      createdAt: stamp,
+      updatedAt: stamp,
+    });
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error("Unable to seed project thread"));
+    });
+    database.close();
+  }, now);
+  await page.reload();
+  await page
+    .locator(".project-row", { hasText: "Workbench Project" })
+    .getByRole("button", { name: "Expand project" })
+    .click();
+  await page.locator(".conversation-item", { hasText: "Workbench goal" }).click();
   const composer = page.locator("textarea");
+  // Phase 1: orchestrated DAG Task Workbench runs on explicit Goal mode
+  // while default Agent mode uses the lightweight direct loop.
+  await composer.fill("/goal");
+  await page.locator(".slash-palette").getByText("/goal", { exact: true }).click();
   await composer.fill("Explain this fixture");
   await page.getByRole("button", { name: "Send", exact: true }).click();
 

@@ -66,7 +66,13 @@ let schedulerUnlisten: (() => void) | null = null;
 export async function ensureAutomationSchedulerStarted(trigger: {
   executeScheduledAutomation: (payload: AutomationDuePayload) => Promise<void>;
 }): Promise<void> {
-  if (schedulerUnlisten || getRuntime().target !== "desktop") return;
+  if (
+    schedulerUnlisten ||
+    getRuntime().target !== "desktop" ||
+    !("__TAURI_INTERNALS__" in globalThis)
+  ) {
+    return;
+  }
   schedulerUnlisten = await tauriListen<AutomationDuePayload>("evir://automation-due", (event) => {
     const payload = event.payload;
     void trigger.executeScheduledAutomation(payload).catch((error) => {
