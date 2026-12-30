@@ -255,6 +255,12 @@ mod tests {
         assert!(init.status.success());
         git_run(&dir, &["config", "user.email", "evir@example.com"]).unwrap();
         git_run(&dir, &["config", "user.name", "Evir Test"]).unwrap();
+        // Pin line-ending conversion in the repo-local config so the test does
+        // not depend on the machine's global git config (Windows runners ship
+        // `core.autocrlf=true`, which would check files out as CRLF).
+        // `core.eol=lf` also covers a global attributes file marking `text`.
+        git_run(&dir, &["config", "core.autocrlf", "false"]).unwrap();
+        git_run(&dir, &["config", "core.eol", "lf"]).unwrap();
         dir
     }
 
@@ -276,7 +282,12 @@ mod tests {
         assert_eq!(log[0].subject, "initial commit");
 
         std::fs::write(root.join("nested/hello.txt"), "v2\n").unwrap();
-        git_discard_file(root_str.clone(), "nested/hello.txt".into(), root_str.clone()).unwrap();
+        git_discard_file(
+            root_str.clone(),
+            "nested/hello.txt".into(),
+            root_str.clone(),
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join("nested/hello.txt")).unwrap(),
             "v1\n"
