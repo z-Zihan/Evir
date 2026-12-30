@@ -41,6 +41,8 @@ export interface OrchestratedRunState {
   completedSummaries: Map<string, string>;
   verificationEvidence: Set<string>;
   pendingPlanEvents: RunEventV1[];
+  /** Active isolated worktrees created for subagent nodes during this run. */
+  activeWorktrees: Map<string, { worktreeId: string; worktreePath: string; root: string }>;
   managerRun: AgentLoopResult["agentRun"];
   nodeExecutions: number;
   runStartedAt: number;

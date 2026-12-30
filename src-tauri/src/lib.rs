@@ -281,6 +281,8 @@ pub fn run() {
                 // Background tasks never outlive Evir and are not persisted:
                 // after a restart their ids answer not_found.
                 background_tasks::kill_all(app);
+                // Stdio MCP child process groups must terminate cleanly on exit.
+                mcp_stdio::kill_all(app);
             }
         });
 }

@@ -73,7 +73,10 @@ describe("tool approval continuation", () => {
     expect(execute).toHaveBeenCalledWith(
       "write_file",
       pending.args,
-      runtime,
+      expect.objectContaining({
+        ...runtime,
+        commandScopeId: "conversation-1:agent-run-1",
+      }),
       true,
       controller.signal,
       { conversationId: "conversation-1", runId: "agent-run-1", toolCallId: "call-1" },

@@ -448,10 +448,19 @@ export function autoApproveKind(tool: ExtensionTool, args: unknown): AutoApprove
 function approvalDetail(tool: ExtensionTool, args: unknown): string {
   if (!args || typeof args !== "object" || Array.isArray(args)) return "Invalid arguments";
   const record = args as Record<string, unknown>;
-  if (tool.risk === "execute") {
+  if (tool.name.startsWith("mcp__")) {
+    const preview = JSON.stringify(record, null, 2);
+    const clipped = preview.length > 1000 ? `${preview.slice(0, 1000)}\n…` : preview;
+    return `Invoke MCP tool: ${tool.name}\n\n${clipped}`;
+  }
+  if (tool.name === "run_command") {
     const program = typeof record.program === "string" ? record.program : "unknown";
     const commandArgs = Array.isArray(record.args) ? record.args.map(String) : [];
     return `Run in the selected workspace:\n${[program, ...commandArgs].join(" ")}`;
+  }
+  if (tool.name === "apply_patch") {
+    const target = typeof record.path === "string" ? record.path : "unknown path";
+    return `Patch file: ${target}`;
   }
   const target = typeof record.path === "string" ? record.path : "unknown path";
   const content = typeof record.content === "string" ? record.content : "";

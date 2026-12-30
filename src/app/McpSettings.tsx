@@ -10,6 +10,8 @@ import { useConfirmationDialog } from "./useConfirmationDialog";
 import {
   buildMcpConfig,
   EMPTY_MCP_FORM,
+  formatMcpHeaderLines,
+  formatMcpKeyValueLines,
   MAX_CONFIRMATION_ARGS_CHARS,
   toolTestKey,
   validateMcpForm,
@@ -70,9 +72,11 @@ export function McpSettings() {
       name: server.name,
       transport: server.transport,
       command: server.transport === "stdio" ? server.command : "",
-      args: server.transport === "stdio" ? server.args.join(", ") : "",
+      args: server.transport === "stdio" ? server.args.join("\n") : "",
       cwd: server.transport === "stdio" ? (server.cwd ?? "") : "",
+      env: server.transport === "stdio" ? formatMcpKeyValueLines(server.env) : "",
       url: server.transport === "streamable-http" ? server.url : "",
+      headers: server.transport === "streamable-http" ? formatMcpHeaderLines(server.headers) : "",
     });
     setErrors({});
     setDialogOpen(true);
@@ -90,7 +94,13 @@ export function McpSettings() {
     const nextErrors = validateMcpForm(form, t);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
-    const config = buildMcpConfig(form);
+    const existing = editingId ? servers.find((item) => item.id === editingId) : undefined;
+    const config = buildMcpConfig(form, {
+      ...(existing?.transport === "stdio" ? { envSecretRefs: existing.envSecretRefs } : {}),
+      ...(existing?.transport === "streamable-http"
+        ? { headerSecretRefs: existing.headerSecretRefs }
+        : {}),
+    });
     if (editingId) await updateServer(editingId, config);
     else await addServer(config);
     closeDialog();

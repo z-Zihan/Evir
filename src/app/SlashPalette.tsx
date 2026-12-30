@@ -80,14 +80,18 @@ export interface SlashCapabilities {
 }
 
 interface SlashPaletteProps {
-  /** Text after the leading "/" in the composer; drives Command filtering. */
+  /** Text after the leading "/" (or "$" when skillsOnly) in the composer. */
   query: string;
+  /** When true, display only skills (triggered by leading "$"). */
+  skillsOnly?: boolean;
   /** The composer surface the palette anchors to (portal + fixed positioning). */
   anchorRef: RefObject<HTMLElement | null>;
   projectScoped: boolean;
   capabilities: SlashCapabilities;
   /** Runs the selected action (modes/model included). */
   onAction: (id: SlashActionId) => void;
+  /** Receives a plugin command's prompt template directly without racing onDone(). */
+  onPluginCommand?: (template: string) => void;
   /** Called after an item executes so the owner can clear the input. */
   onDone: () => void;
 }
@@ -120,6 +124,7 @@ interface SlashPluginItem {
   /** Contributing plugin name — the palette shows it as the source (PLUG-3). */
   sourcePlugin: string;
   keywords: string[];
+  template?: string;
   run?: () => void | Promise<void>;
 }
 
@@ -181,7 +186,16 @@ function useAnchorRect(anchorRef: RefObject<HTMLElement | null>) {
  * Outputs / Skills / Plugins / Advanced) and every entry executes directly.
  */
 export const SlashPalette = forwardRef<SlashPaletteHandle, SlashPaletteProps>(function SlashPalette(
-  { query, anchorRef, projectScoped, capabilities, onAction, onDone },
+  {
+    query,
+    skillsOnly = false,
+    anchorRef,
+    projectScoped,
+    capabilities,
+    onAction,
+    onPluginCommand,
+    onDone,
+  },
   ref,
 ) {
   const { t, i18n } = useTranslation();
@@ -364,11 +378,19 @@ export const SlashPalette = forwardRef<SlashPaletteHandle, SlashPaletteProps>(fu
   }, [capabilities, projectScoped, t]);
 
   const runItem = (item: SlashItem | SlashSkillItem | SlashPluginItem) => {
+    // Clear the leading "/" or "$" trigger BEFORE invoking plugin templates so
+    // onDone() does not erase the newly inserted prompt template in the same batch.
+    onDone();
     if ("actionId" in item) onAction(item.actionId);
     else if (item.kind === "skill") {
       if (!selectedSkillIds.has(item.skillId)) toggleSelectedSkill(item.skillId);
-    } else if (item.kind === "plugin") void item.run?.();
-    onDone();
+    } else if (item.kind === "plugin") {
+      if (item.template !== undefined && onPluginCommand) {
+        onPluginCommand(item.template);
+      } else {
+        void item.run?.();
+      }
+    }
   };
 
   const selectedItemElement = (): HTMLElement | null =>
@@ -444,6 +466,7 @@ export const SlashPalette = forwardRef<SlashPaletteHandle, SlashPaletteProps>(fu
     description: command.description,
     sourcePlugin: command.pluginName,
     keywords: [command.id, command.pluginId, command.pluginName],
+    ...(command.promptTemplate !== undefined ? { template: command.promptTemplate } : {}),
     run: command.run,
   }));
 
@@ -512,11 +535,12 @@ export const SlashPalette = forwardRef<SlashPaletteHandle, SlashPaletteProps>(fu
         />
         <CommandList style={{ maxHeight: placement.listMaxHeight }}>
           <CommandEmpty>{t("slash.noMatches")}</CommandEmpty>
-          {groups.map((group) => (
-            <CommandGroup key={group.id} heading={group.heading}>
-              {group.items.map(renderAction)}
-            </CommandGroup>
-          ))}
+          {!skillsOnly &&
+            groups.map((group) => (
+              <CommandGroup key={group.id} heading={group.heading}>
+                {group.items.map(renderAction)}
+              </CommandGroup>
+            ))}
           {skillItems.length > 0 && (
             <CommandGroup heading={t("slash.skillsGroup")}>
               {skillItems.map((item) => (
@@ -537,7 +561,7 @@ export const SlashPalette = forwardRef<SlashPaletteHandle, SlashPaletteProps>(fu
               ))}
             </CommandGroup>
           )}
-          {pluginItems.length > 0 && (
+          {!skillsOnly && pluginItems.length > 0 && (
             <CommandGroup heading={t("slash.pluginsGroup")}>
               {pluginItems.map((item) => (
                 <CommandItem

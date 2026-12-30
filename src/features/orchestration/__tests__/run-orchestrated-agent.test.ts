@@ -935,4 +935,138 @@ describe("sub-agent security ceiling", () => {
     for (const tools of seenTools) expect(tools).not.toContain("write_file");
     for (const context of seenContexts) expect(context).toEqual(parentContext);
   });
+
+  it("keeps an isolated subagent worktree intact when the worker pauses for tool approval", async () => {
+    const { executeNode } = await import("../orchestrated-node-execution");
+    const { createRunIo } = await import("../orchestrated-run-state");
+    const gitWorktreeCreate = vi.fn(() => Promise.resolve("/repo/.evir-worktrees/wt-1"));
+    const gitWorktreeMerge = vi.fn(() => Promise.resolve());
+    const gitWorktreeRemove = vi.fn(() => Promise.resolve());
+    const registry = createToolRegistry();
+    registry.register({
+      id: "write_file",
+      name: "write_file",
+      description: "Write file",
+      riskLevel: "L3",
+      source: "evir-local",
+      requiredCapability: "filesystem",
+      schema: { type: "object", properties: {} },
+      execute: () => Promise.resolve({ success: true, output: "ok" }),
+    });
+    vi.mocked(runAgentLoop).mockImplementationOnce(() =>
+      Promise.resolve({
+        turns: [
+          {
+            stream: { content: "", status: "complete" },
+            toolCalls: [{ id: "call-1", toolName: "write_file", arguments: { path: "a.ts" } }],
+            pendingApproval: {
+              toolCallId: "call-1",
+              toolName: "write_file",
+              args: { path: "a.ts" },
+              workspaceRoot: "/repo/.evir-worktrees/wt-1",
+            },
+          },
+        ],
+        maxIterationsReached: false,
+        messages: [],
+        agentRun: { id: "worker-run", snapshots: [], fileReferences: [] },
+      }),
+    );
+
+    const wtBrief: TaskBrief = {
+      ...brief,
+      id: "brief-wt",
+      runId: "run-wt",
+      conversationId: "conv-wt",
+      objective: "Write file in worktree",
+      goalKind: "change",
+    };
+    const node = {
+      id: "node-wt",
+      kind: "subagent" as const,
+      status: "pending" as const,
+      title: "Write in worktree",
+      objective: "Write a.ts",
+      dependencies: [],
+      requiredCapabilities: ["filesystem" as const],
+      resourceScopes: [{ kind: "path" as const, value: ".", access: "write" as const }],
+      expectedArtifacts: ["a.ts"],
+      successCriteria: ["written"],
+      isolation: "worktree" as const,
+    };
+    const plan: PlanGraph = {
+      id: "plan-wt",
+      runId: "run-wt",
+      conversationId: "conv-wt",
+      briefVersion: 1,
+      revision: 1,
+      status: "ready",
+      requiresConfirmation: false,
+      nodes: [node],
+      edges: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const initial = {
+      runId: "run-wt",
+      conversationId: "conv-wt",
+      brief: wtBrief,
+      plan,
+      phase: "execution" as const,
+      events: [],
+      assignments: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const state = {
+      input: {
+        provider,
+        conversationId: "conv-wt",
+        messages: [{ role: "user" as const, content: "Write a.ts" }],
+        runtime: {
+          target: "desktop" as const,
+          capabilities: new Set(["chat", "filesystem"] as const),
+          has: (cap: string) => cap === "chat" || cap === "filesystem",
+          getWorkspaceRoot: () => "/repo",
+          storage: {
+            gitWorktreeCreate,
+            gitWorktreeMerge,
+            gitWorktreeRemove,
+          } as unknown as NonNullable<EvirRuntime["storage"]>,
+          toolRegistry: registry,
+        },
+        privateSession: true,
+        onDelta: vi.fn(),
+      },
+      initial,
+      repository: {} as never,
+      conversationId: "conv-wt",
+      turns: [],
+      approvalContexts: [],
+      completedSummaries: new Map<string, string>(),
+      verificationEvidence: new Set<string>(),
+      pendingPlanEvents: [],
+      activeWorktrees: new Map<
+        string,
+        { worktreeId: string; worktreePath: string; root: string }
+      >(),
+      managerRun: { id: "run-wt", snapshots: [], fileReferences: [] },
+      nodeExecutions: 0,
+      runStartedAt: Date.now(),
+    };
+
+    const outcome = await executeNode(
+      state,
+      createRunIo(state),
+      node,
+      new AbortController().signal,
+      () => Promise.resolve({ status: "completed", summary: "ok" }),
+    );
+
+    expect(outcome.status).toBe("blocked");
+    expect(gitWorktreeCreate).toHaveBeenCalledOnce();
+    expect(gitWorktreeMerge).not.toHaveBeenCalled();
+    expect(gitWorktreeRemove).not.toHaveBeenCalled();
+    expect(state.activeWorktrees.get("node-wt")?.worktreePath).toBe("/repo/.evir-worktrees/wt-1");
+  });
 });

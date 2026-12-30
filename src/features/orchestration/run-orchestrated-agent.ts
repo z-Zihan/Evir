@@ -9,7 +9,11 @@ import {
   planProgressSignature,
   repairNodeForUnmetDoneWhen,
 } from "./continuation-policy";
-import { getActiveWorkspaceRoot, popRunRoot, pushRunRoot } from "../../core/workspace/active-root";
+import {
+  getActiveWorkspaceRoot,
+  popRunScope,
+  pushRunScope,
+} from "../../core/workspace/active-root";
 import { permissionContextForRunWithGrants } from "../projects/run-permission";
 import { logRunContext, runBindingForConversation } from "../chat/run-context";
 import { doneWhenSatisfied, evaluateDoneWhen } from "../../core/orchestration/done-when";
@@ -67,18 +71,34 @@ export async function runOrchestratedAgent(input: OrchestratedRunInput): Promise
   const binding = await runBindingForConversation(input.conversationId);
   const runRoot = binding.root ?? getActiveWorkspaceRoot();
   const permissionContext =
-    binding.permissionContext ?? (await permissionContextForRunWithGrants(runRoot));
-  pushRunRoot(runRoot, permissionContext);
+    binding.permissionContext ??
+    (await permissionContextForRunWithGrants(runRoot)) ??
+    input.runtime.permissionContext ??
+    null;
+  const commandScopeId = `${input.conversationId}:${input.runtime.agentRun?.id ?? "orchestrated"}`;
+  const scopeToken = pushRunScope(runRoot, permissionContext);
+  const scopedRuntime = input.runtime.storage?.withScope
+    ? {
+        ...input.runtime,
+        commandScopeId,
+        permissionContext,
+        storage: input.runtime.storage.withScope({
+          root: runRoot,
+          permissionContext,
+          commandScopeId,
+        }),
+      }
+    : { ...input.runtime, commandScopeId, permissionContext };
   try {
     await logRunContext({
       conversationId: input.conversationId,
-      runId: input.runtime.agentRun?.id ?? "pending",
+      runId: scopedRuntime.agentRun?.id ?? "pending",
       binding,
       source: binding.permissionContext ? "conversation-project" : "legacy-fallback",
     });
-    return await runOrchestratedAgentBound(input);
+    return await runOrchestratedAgentBound({ ...input, runtime: scopedRuntime });
   } finally {
-    popRunRoot();
+    popRunScope(scopeToken);
   }
 }
 
@@ -107,6 +127,7 @@ async function runOrchestratedAgentBound(input: OrchestratedRunInput): Promise<A
       ),
     ),
     pendingPlanEvents: [],
+    activeWorktrees: new Map(),
     managerRun: {
       id: initial.runId,
       snapshots: [],
@@ -420,6 +441,25 @@ async function enforceGoalEvidence(
 
 async function finalizeRun(state: OrchestratedRunState, plan: PlanGraph): Promise<AgentLoopResult> {
   const { input, initial, conversationId, turns, approvalContexts, managerRun } = state;
+  // Clean up any terminal or cancelled active worktrees; keep paused ones if awaiting approval.
+  if (state.activeWorktrees.size > 0 && input.runtime.storage) {
+    const waitingNodes = new Set(approvalContexts.map(({ nodeId }) => nodeId));
+    for (const [nodeId, tracked] of [...state.activeWorktrees.entries()]) {
+      if (plan.status === "paused" && waitingNodes.has(nodeId)) continue;
+      state.activeWorktrees.delete(nodeId);
+      try {
+        if (plan.status === "completed") {
+          await input.runtime.storage.gitWorktreeMerge(tracked.root, tracked.worktreeId);
+        }
+      } catch {
+        // Leave conflict resolution to the node failure report if already surfaced.
+      } finally {
+        await input.runtime.storage
+          .gitWorktreeRemove(tracked.root, tracked.worktreeId)
+          .catch(() => undefined);
+      }
+    }
+  }
   const terminalType =
     plan.status === "completed"
       ? "run.completed"

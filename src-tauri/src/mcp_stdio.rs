@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 60_000;
 const MAX_REQUEST_TIMEOUT_MS: u64 = 10 * 60_000;
@@ -202,6 +202,22 @@ pub(crate) async fn mcp_stdio_stop(
         .await
         .map_err(|error| error.to_string())??;
     Ok(true)
+}
+
+/// Stop every managed stdio MCP server (app exit, profile switch).
+pub(crate) fn kill_all(app: &AppHandle) {
+    let handles: Vec<Arc<McpProcessHandle>> = {
+        let Some(state) = app.try_state::<McpStdioState>() else {
+            return;
+        };
+        let Ok(mut processes) = state.processes.lock() else {
+            return;
+        };
+        processes.drain().map(|(_, handle)| handle).collect()
+    };
+    for handle in handles {
+        let _ = handle.stop();
+    }
 }
 
 #[cfg(test)]

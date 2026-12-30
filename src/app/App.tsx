@@ -142,6 +142,8 @@ export function App() {
     setInitializationError(null);
     try {
       await initializeRuntimeStorage();
+      const { syncComponentConfiguration } = await import("../runtime/use-runtime");
+      await syncComponentConfiguration();
       installWorkspaceResolver();
       await Promise.all([loadProviders(), loadConversations(), loadUsageRecords(), loadProjects()]);
       const { usePluginStore } = await import("../features/plugins/plugin-store");

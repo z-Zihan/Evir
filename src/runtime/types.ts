@@ -46,6 +46,8 @@ export interface EvirRuntime {
   mode?: InteractionMode;
   /** Captured per-run; drives workspace/auto-approve policy for this run. */
   permissionContext?: PermissionContext | null;
+  /** Identifies the owning conversation/run for scoped command cancellation. */
+  commandScopeId?: string;
   storage?: DesktopStorageAdapter;
   structuredStorage?: StoragePort;
   toolRegistry?: ToolRegistry;

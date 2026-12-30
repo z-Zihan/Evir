@@ -37,7 +37,7 @@ export function ComponentSettings() {
         const stored = await loadComponentConfiguration();
         if (cancelled) return;
         setConfiguration(stored);
-        setComponents(getRuntime().componentRuntime?.inspect(stored) ?? []);
+        setComponents(getRuntime().componentRuntime?.inspect() ?? []);
       } catch (loadError) {
         if (!cancelled) {
           setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -53,12 +53,13 @@ export function ComponentSettings() {
     setBusyId(id);
     setError("");
     try {
-      const next = { ...configuration, [id]: { enabled } };
+      const stored = await loadComponentConfiguration();
+      const next = { ...stored, [id]: { enabled } };
       await saveComponentConfiguration(next);
       const runtime = getRuntime();
-      runtime.componentRuntime?.reconcile(next);
+      runtime.componentRuntime?.patchConfiguration({ [id]: { enabled } });
       setConfiguration(next);
-      setComponents(runtime.componentRuntime?.inspect(next) ?? []);
+      setComponents(runtime.componentRuntime?.inspect() ?? []);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
     } finally {

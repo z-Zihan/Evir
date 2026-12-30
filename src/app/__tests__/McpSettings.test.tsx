@@ -65,7 +65,7 @@ describe("McpSettings", () => {
     expect(addServer).not.toHaveBeenCalled();
   });
 
-  it("edits an existing server", async () => {
+  it("edits an existing server and preserves multiline args and env/headers", async () => {
     servers = [
       {
         id: "mcp-1",
@@ -74,18 +74,30 @@ describe("McpSettings", () => {
         enabled: false,
         command: "npx",
         args: ["-y", "server-filesystem"],
-        envSecretRefs: {},
+        env: { API_TOKEN: "demo" },
+        envSecretRefs: { SECRET_KEY: "vault:secret" },
         createdAt: 1,
         updatedAt: 1,
-      },
+      } as unknown as (typeof servers)[number],
     ];
     const { McpSettings } = await import("../McpSettings");
     render(<McpSettings />);
     await waitFor(() => expect(screen.getByText("Filesystem")).toBeDefined());
     fireEvent.click(screen.getByRole("button", { name: "mcp.edit" }));
     fireEvent.change(screen.getByDisplayValue("Filesystem"), { target: { value: "Files" } });
+    fireEvent.change(screen.getByDisplayValue("API_TOKEN=demo"), {
+      target: { value: "API_TOKEN=demo\nEXTRA_FLAG=1" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "mcp.saveChanges" }));
-    expect(updateServer).toHaveBeenCalledWith("mcp-1", expect.objectContaining({ name: "Files" }));
+    expect(updateServer).toHaveBeenCalledWith(
+      "mcp-1",
+      expect.objectContaining({
+        name: "Files",
+        args: ["-y", "server-filesystem"],
+        env: { API_TOKEN: "demo", EXTRA_FLAG: "1" },
+        envSecretRefs: { SECRET_KEY: "vault:secret" },
+      }),
+    );
   });
 
   it("requires confirmation before deleting a server", async () => {

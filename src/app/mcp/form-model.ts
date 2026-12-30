@@ -10,7 +10,9 @@ export interface McpFormState {
   command: string;
   args: string;
   cwd: string;
+  env: string;
   url: string;
+  headers: string;
 }
 
 export const EMPTY_MCP_FORM: McpFormState = {
@@ -19,7 +21,9 @@ export const EMPTY_MCP_FORM: McpFormState = {
   command: "",
   args: "",
   cwd: "",
+  env: "",
   url: "",
+  headers: "",
 };
 
 export type McpFormErrors = Partial<Record<"name" | "command" | "url", string>>;
@@ -62,23 +66,87 @@ export function validateMcpForm(form: McpFormState, t: TFunction): McpFormErrors
 
 export type McpServerConfigInput = ReturnType<typeof buildMcpConfig>;
 
-export function buildMcpConfig(form: McpFormState) {
-  return form.transport === "stdio"
-    ? {
-        name: form.name.trim(),
-        transport: "stdio" as const,
-        command: form.command.trim(),
-        args: form.args
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean),
-        ...(form.cwd.trim() ? { cwd: form.cwd.trim() } : {}),
-        envSecretRefs: {},
-      }
-    : {
-        name: form.name.trim(),
-        transport: "streamable-http" as const,
-        url: form.url.trim(),
-        headerSecretRefs: {},
-      };
+/** Parse one-arg-per-line (preferred) or legacy comma-separated arguments. */
+export function parseMcpArgs(raw: string): string[] {
+  if (raw.includes("\n")) {
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+  return raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+export function formatMcpKeyValueLines(entries?: Record<string, string>): string {
+  if (!entries) return "";
+  return Object.entries(entries)
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
+}
+
+export function formatMcpHeaderLines(entries?: Record<string, string>): string {
+  if (!entries) return "";
+  return Object.entries(entries)
+    .map(([key, value]) => `${key}: ${value}`)
+    .join("\n");
+}
+
+export function parseMcpEnvLines(raw: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const value = trimmed.slice(eq + 1).trim();
+    if (key) env[key] = value;
+  }
+  return env;
+}
+
+export function parseMcpHeaderLines(raw: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const colon = trimmed.indexOf(":");
+    if (colon <= 0) continue;
+    const key = trimmed.slice(0, colon).trim();
+    const value = trimmed.slice(colon + 1).trim();
+    if (key) headers[key] = value;
+  }
+  return headers;
+}
+
+export function buildMcpConfig(
+  form: McpFormState,
+  existingSecrets?: {
+    envSecretRefs?: Record<string, string>;
+    headerSecretRefs?: Record<string, string>;
+  },
+) {
+  if (form.transport === "stdio") {
+    const env = parseMcpEnvLines(form.env);
+    return {
+      name: form.name.trim(),
+      transport: "stdio" as const,
+      command: form.command.trim(),
+      args: parseMcpArgs(form.args),
+      ...(form.cwd.trim() ? { cwd: form.cwd.trim() } : {}),
+      ...(Object.keys(env).length > 0 ? { env } : {}),
+      envSecretRefs: existingSecrets?.envSecretRefs ?? {},
+    };
+  }
+  const headers = parseMcpHeaderLines(form.headers);
+  return {
+    name: form.name.trim(),
+    transport: "streamable-http" as const,
+    url: form.url.trim(),
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    headerSecretRefs: existingSecrets?.headerSecretRefs ?? {},
+  };
 }

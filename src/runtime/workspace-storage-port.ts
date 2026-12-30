@@ -68,8 +68,8 @@ export interface WorkspaceStoragePort {
   createSnapshot(filePath: string, runId: string): Promise<SnapshotResult>;
   sealSnapshot(snapshotId: string, runId: string, filePath: string): Promise<void>;
   restoreSnapshot(snapshotId: string, runId: string, filePath: string): Promise<boolean>;
-  /** Kill every command this adapter started and is still running (Stop / abort). */
-  cancelActiveCommands(): Promise<void>;
+  /** Kill commands this adapter started and is still running (optionally scoped to one run/conversation). */
+  cancelActiveCommands(scopeId?: string): Promise<void>;
   realPath(filePath: string, correlation?: unknown): Promise<string>;
   gitWorktreeCreate(root: string, id: string): Promise<string>;
   gitWorktreeMerge(root: string, id: string): Promise<void>;

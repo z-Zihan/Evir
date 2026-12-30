@@ -1,11 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getActivePermissionContext, getActiveWorkspaceRoot } from "../core/workspace/active-root";
 import { logger } from "../core/logging/logger";
-import { isInsideRoots } from "../core/security/permission-profiles";
+import { isInsideRoots, type PermissionContext } from "../core/security/permission-profiles";
 import type { EntityName, StorageMutation, StoragePort } from "../core/storage/storage-port";
 import { ipcRetryStore } from "./ipc-retry-store";
 
+export interface DesktopStorageScope {
+  root?: string | null;
+  permissionContext?: PermissionContext | null;
+  commandScopeId?: string;
+}
+
 export interface DesktopStorageAdapter {
+  withScope?(scope: DesktopStorageScope): DesktopStorageAdapter;
   query(sql: string, params: unknown[]): Promise<Record<string, unknown>[]>;
   update(sql: string, params: unknown[]): Promise<number>;
   keychainSet(key: string, value: string): Promise<void>;
@@ -35,7 +42,7 @@ export interface DesktopStorageAdapter {
     timeoutMs?: number,
     env?: Record<string, string>,
   ): Promise<CommandResult>;
-  cancelActiveCommands(): Promise<void>;
+  cancelActiveCommands(scopeId?: string): Promise<void>;
   gitStatus(path: string, corr?: IpcCorrelation): Promise<GitStatusResult>;
   gitDiff(path: string, staged: boolean, corr?: IpcCorrelation): Promise<string>;
   createDirectory(path: string): Promise<void>;
@@ -103,10 +110,6 @@ export interface GitStatusResult {
   is_repo: boolean;
   entries: GitStatusEntry[];
   branch: string | null;
-}
-
-function selectedWorkspace(): string {
-  return getActiveWorkspaceRoot() ?? "";
 }
 
 /**
@@ -302,146 +305,182 @@ async function invokeReadWithRetry<T>(
 /**
  * The Rust boundary validates each path against a single workspace root, so
  * with multiple granted roots (additional access) or Full Access the root that
- * actually contains the path is passed per command.
+ * actually contains the path is passed per command. When a per-run scope is
+ * attached via `withScope()`, it is used directly instead of the global stack
+ * so concurrent conversations and parallel worktree subagents never race.
  */
-function rootForPath(path: string): string {
-  const context = getActivePermissionContext();
+function rootForPath(path: string, scope?: DesktopStorageScope): string {
+  const context =
+    scope && "permissionContext" in scope ? scope.permissionContext : getActivePermissionContext();
+  const active = scope && "root" in scope ? (scope.root ?? "") : (getActiveWorkspaceRoot() ?? "");
   if (context?.profile === "full") return path;
   if (context && context.roots.length > 0) {
-    const active = selectedWorkspace();
     // Containment must go through isInsideRoots (normalized comparison) — a raw
     // prefix check silently misses backslash or trailing-slash root spellings
     // and then submits the wrong root to the Rust validator.
     const containing = context.roots.find((root) => isInsideRoots(path, [root]));
     return containing ?? (active || context.roots[0] || "");
   }
-  return selectedWorkspace();
+  return active;
 }
 
-const activeCommandIds = new Set<string>();
+/** Active in-flight command IDs mapped to their owning run/conversation scope. */
+const activeCommandIds = new Map<string, string>();
+const GLOBAL_COMMAND_SCOPE = "global";
 
-export const desktopStorage: DesktopStorageAdapter = {
-  query: (sql, params) => invoke("db_query", { sql, params }),
-  update: (sql, params) => invoke("db_update", { sql, params }),
-  keychainSet: (key, value) => invoke("keychain_set", { key, value }),
-  keychainGet: (key) => invoke("keychain_get", { key }),
-  keychainDelete: (key) => invoke("keychain_delete", { key }),
-  sharedProviderProfilesRead: () => invoke("shared_provider_profiles_read"),
-  sharedProviderProfilesWrite: (profiles, deletedIds = []) =>
-    invoke("shared_provider_profiles_write", { profiles, deletedIds }),
-  readFile: (path, corr) =>
-    invokeReadWithRetry(
-      "fs_read_file",
-      () => invoke<string>("fs_read_file", { path, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  readFileBase64: (path, corr) =>
-    invokeReadWithRetry(
-      "fs_read_file_base64",
-      () => invoke<string>("fs_read_file_base64", { path, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  realPath: (path, corr) =>
-    invokeReadWithRetry("fs_real_path", () => invoke<string>("fs_real_path", { path }), corr),
-  gitWorktreeCreate: (root, id) => invoke("git_worktree_create", { root, id }),
-  gitWorktreeMerge: (root, id) => invoke("git_worktree_merge", { root, id }),
-  gitWorktreeRemove: (root, id) => invoke("git_worktree_remove", { root, id }),
-  writeFile: (path, content) =>
-    invoke("fs_write_file", { path, content, workspaceRoot: rootForPath(path) }),
-  listDir: (path, corr) =>
-    invokeReadWithRetry(
-      "fs_list_dir",
-      () => invoke<FileInfo[]>("fs_list_dir", { path, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  fileInfo: (path, corr) =>
-    invokeReadWithRetry(
-      "fs_file_info",
-      () => invoke<FileInfo>("fs_file_info", { path, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  applyPatch: (path, oldContent, newContent) =>
-    invoke("fs_apply_patch", {
-      path,
-      oldContent,
-      newContent,
-      workspaceRoot: rootForPath(path),
-    }),
-  searchFiles: (path, pattern, corr) =>
-    invokeReadWithRetry(
-      "fs_search_files",
-      () =>
-        invoke<string[]>("fs_search_files", { path, pattern, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  runCommand: async (cwd, program, args, timeoutMs, env) => {
-    const commandId = crypto.randomUUID();
-    activeCommandIds.add(commandId);
-    try {
-      return await invoke("run_command", {
-        commandId,
-        cwd,
-        program,
-        args,
-        timeoutMs,
-        env: env ?? null,
-        workspaceRoot: rootForPath(cwd),
-      });
-    } catch (error) {
-      // The Rust side rejects with the structured CommandExecutionError
-      // (§9): { kind, program, cwd, environmentSource, message }. Normalize
-      // it into an Error that keeps the "program not found: <program>"
-      // message contract while carrying the structured fields for UI
-      // deep-links (command environment diagnostics).
-      throw normalizeCommandError(error);
-    } finally {
-      activeCommandIds.delete(commandId);
-    }
-  },
-  cancelActiveCommands: async () => {
-    await Promise.all(
-      [...activeCommandIds].map((commandId) => invoke("cancel_command", { commandId })),
-    );
-  },
-  gitStatus: (path, corr) =>
-    invokeReadWithRetry(
-      "git_status",
-      () => invoke<GitStatusResult>("git_status", { path, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  gitDiff: (path, staged, corr) =>
-    invokeReadWithRetry(
-      "git_diff",
-      () => invoke<string>("git_diff", { path, staged, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  createDirectory: (path) =>
-    invoke("fs_create_directory", { path, workspaceRoot: rootForPath(path) }),
-  fileStat: (path, corr) =>
-    invokeReadWithRetry(
-      "fs_file_stat",
-      () => invoke<FileStat>("fs_file_stat", { path, workspaceRoot: rootForPath(path) }),
-      corr,
-    ),
-  revealInFileManager: (path) =>
-    invoke("fs_reveal_in_file_manager", { path, workspaceRoot: rootForPath(path) }),
-  createSnapshot: (filePath, runId) =>
-    invoke("fs_create_snapshot", { filePath, runId, workspaceRoot: rootForPath(filePath) }),
-  sealSnapshot: (snapshotId, runId, filePath) =>
-    invoke("fs_seal_snapshot", {
-      snapshotId,
-      runId,
-      filePath,
-      workspaceRoot: rootForPath(filePath),
-    }),
-  restoreSnapshot: (snapshotId, runId, filePath) =>
-    invoke("fs_restore_snapshot", {
-      snapshotId,
-      runId,
-      filePath,
-      workspaceRoot: rootForPath(filePath),
-    }),
-};
+function createDesktopStorage(scope?: DesktopStorageScope): DesktopStorageAdapter {
+  const scopeCommandId = scope?.commandScopeId ?? GLOBAL_COMMAND_SCOPE;
+  return {
+    withScope: (nested) =>
+      createDesktopStorage({
+        ...scope,
+        ...nested,
+      }),
+    query: (sql, params) => invoke("db_query", { sql, params }),
+    update: (sql, params) => invoke("db_update", { sql, params }),
+    keychainSet: (key, value) => invoke("keychain_set", { key, value }),
+    keychainGet: (key) => invoke("keychain_get", { key }),
+    keychainDelete: (key) => invoke("keychain_delete", { key }),
+    sharedProviderProfilesRead: () => invoke("shared_provider_profiles_read"),
+    sharedProviderProfilesWrite: (profiles, deletedIds = []) =>
+      invoke("shared_provider_profiles_write", { profiles, deletedIds }),
+    readFile: (path, corr) =>
+      invokeReadWithRetry(
+        "fs_read_file",
+        () => invoke<string>("fs_read_file", { path, workspaceRoot: rootForPath(path, scope) }),
+        corr,
+      ),
+    readFileBase64: (path, corr) =>
+      invokeReadWithRetry(
+        "fs_read_file_base64",
+        () =>
+          invoke<string>("fs_read_file_base64", { path, workspaceRoot: rootForPath(path, scope) }),
+        corr,
+      ),
+    realPath: (path, corr) =>
+      invokeReadWithRetry("fs_real_path", () => invoke<string>("fs_real_path", { path }), corr),
+    gitWorktreeCreate: (root, id) => invoke("git_worktree_create", { root, id }),
+    gitWorktreeMerge: (root, id) => invoke("git_worktree_merge", { root, id }),
+    gitWorktreeRemove: (root, id) => invoke("git_worktree_remove", { root, id }),
+    writeFile: (path, content) =>
+      invoke("fs_write_file", { path, content, workspaceRoot: rootForPath(path, scope) }),
+    listDir: (path, corr) =>
+      invokeReadWithRetry(
+        "fs_list_dir",
+        () => invoke<FileInfo[]>("fs_list_dir", { path, workspaceRoot: rootForPath(path, scope) }),
+        corr,
+      ),
+    fileInfo: (path, corr) =>
+      invokeReadWithRetry(
+        "fs_file_info",
+        () => invoke<FileInfo>("fs_file_info", { path, workspaceRoot: rootForPath(path, scope) }),
+        corr,
+      ),
+    applyPatch: (path, oldContent, newContent) =>
+      invoke("fs_apply_patch", {
+        path,
+        oldContent,
+        newContent,
+        workspaceRoot: rootForPath(path, scope),
+      }),
+    searchFiles: (path, pattern, corr) =>
+      invokeReadWithRetry(
+        "fs_search_files",
+        () =>
+          invoke<string[]>("fs_search_files", {
+            path,
+            pattern,
+            workspaceRoot: rootForPath(path, scope),
+          }),
+        corr,
+      ),
+    runCommand: async (cwd, program, args, timeoutMs, env) => {
+      const commandId = crypto.randomUUID();
+      const ownerScope = scopeCommandId;
+      activeCommandIds.set(commandId, ownerScope);
+      try {
+        return await invoke("run_command", {
+          commandId,
+          cwd,
+          program,
+          args,
+          timeoutMs,
+          env: env ?? null,
+          workspaceRoot: rootForPath(cwd, scope),
+        });
+      } catch (error) {
+        // The Rust side rejects with the structured CommandExecutionError
+        // (§9): { kind, program, cwd, environmentSource, message }. Normalize
+        // it into an Error that keeps the "program not found: <program>"
+        // message contract while carrying the structured fields for UI
+        // deep-links (command environment diagnostics).
+        throw normalizeCommandError(error);
+      } finally {
+        activeCommandIds.delete(commandId);
+      }
+    },
+    cancelActiveCommands: async (targetScopeId) => {
+      const effectiveScope = targetScopeId ?? scope?.commandScopeId;
+      const commandIds = [...activeCommandIds.entries()]
+        .filter(
+          ([, owner]) =>
+            !effectiveScope || owner === effectiveScope || owner.startsWith(`${effectiveScope}:`),
+        )
+        .map(([commandId]) => commandId);
+      await Promise.all(commandIds.map((commandId) => invoke("cancel_command", { commandId })));
+    },
+    gitStatus: (path, corr) =>
+      invokeReadWithRetry(
+        "git_status",
+        () =>
+          invoke<GitStatusResult>("git_status", { path, workspaceRoot: rootForPath(path, scope) }),
+        corr,
+      ),
+    gitDiff: (path, staged, corr) =>
+      invokeReadWithRetry(
+        "git_diff",
+        () =>
+          invoke<string>("git_diff", {
+            path,
+            staged,
+            workspaceRoot: rootForPath(path, scope),
+          }),
+        corr,
+      ),
+    createDirectory: (path) =>
+      invoke("fs_create_directory", { path, workspaceRoot: rootForPath(path, scope) }),
+    fileStat: (path, corr) =>
+      invokeReadWithRetry(
+        "fs_file_stat",
+        () => invoke<FileStat>("fs_file_stat", { path, workspaceRoot: rootForPath(path, scope) }),
+        corr,
+      ),
+    revealInFileManager: (path) =>
+      invoke("fs_reveal_in_file_manager", { path, workspaceRoot: rootForPath(path, scope) }),
+    createSnapshot: (filePath, runId) =>
+      invoke("fs_create_snapshot", {
+        filePath,
+        runId,
+        workspaceRoot: rootForPath(filePath, scope),
+      }),
+    sealSnapshot: (snapshotId, runId, filePath) =>
+      invoke("fs_seal_snapshot", {
+        snapshotId,
+        runId,
+        filePath,
+        workspaceRoot: rootForPath(filePath, scope),
+      }),
+    restoreSnapshot: (snapshotId, runId, filePath) =>
+      invoke("fs_restore_snapshot", {
+        snapshotId,
+        runId,
+        filePath,
+        workspaceRoot: rootForPath(filePath, scope),
+      }),
+  };
+}
+
+export const desktopStorage: DesktopStorageAdapter = createDesktopStorage();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

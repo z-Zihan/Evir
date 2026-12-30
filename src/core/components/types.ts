@@ -65,6 +65,8 @@ export interface ComponentRuntimePort {
   register<TConfig>(definition: ComponentDefinition<TConfig>): void;
   replace<TConfig>(definition: ComponentDefinition<TConfig>): void;
   reconcile(configuration?: ComponentConfigurationMap): ComponentReconcileReport;
+  patchConfiguration(patch: ComponentConfigurationMap): ComponentReconcileReport;
+  getConfiguration(): ComponentConfigurationMap;
   inspect(configuration?: ComponentConfigurationMap): readonly ComponentInspection[];
   dispose(): void;
 }

@@ -23,6 +23,7 @@ function legacyRoot(): string | null {
 let resolver: RootResolver = () => legacyRoot();
 
 interface RunScope {
+  token: symbol;
   root: string | null;
   permissionContext: PermissionContext | null;
 }
@@ -33,14 +34,55 @@ export function setRootResolver(next: RootResolver): void {
   resolver = next;
 }
 
+/**
+ * Push a per-run workspace/permission scope and return a unique token.
+ * Passing the token back to `popRunRoot` / `popRunScope` removes ONLY that
+ * entry, preventing out-of-order completions across concurrent runs or
+ * parallel DAG nodes from popping another run's active workspace scope.
+ */
+export function pushRunScope(
+  root: string | null,
+  permissionContext: PermissionContext | null = null,
+): symbol {
+  const token = Symbol("evir-run-scope");
+  runScopes.push({ token, root, permissionContext });
+  return token;
+}
+
+export function popRunScope(token: symbol): void {
+  for (let index = runScopes.length - 1; index >= 0; index -= 1) {
+    if (runScopes[index]?.token === token) {
+      runScopes.splice(index, 1);
+      return;
+    }
+  }
+}
+
+export async function withRunScope<T>(
+  root: string | null,
+  permissionContext: PermissionContext | null,
+  fn: () => Promise<T> | T,
+): Promise<T> {
+  const token = pushRunScope(root, permissionContext);
+  try {
+    return await fn();
+  } finally {
+    popRunScope(token);
+  }
+}
+
 export function pushRunRoot(
   root: string | null,
   permissionContext: PermissionContext | null = null,
-): void {
-  runScopes.push({ root, permissionContext });
+): symbol {
+  return pushRunScope(root, permissionContext);
 }
 
-export function popRunRoot(): void {
+export function popRunRoot(token?: symbol): void {
+  if (token !== undefined) {
+    popRunScope(token);
+    return;
+  }
   runScopes.pop();
 }
 

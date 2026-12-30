@@ -54,6 +54,8 @@ export interface InstalledSkill {
   manifest: SkillManifest;
   rootPath: string;
   builtIn: boolean;
+  /** Present when this skill is contributed by an installed plugin. */
+  pluginId?: string;
 }
 
 const SKILL_ID_PATTERN = /^[a-z0-9-]+$/;

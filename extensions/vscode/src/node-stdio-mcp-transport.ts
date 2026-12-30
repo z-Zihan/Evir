@@ -10,7 +10,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { McpTransport } from "../../../src/core/mcp/transports";
 import type { McpRequestOptions } from "../../../src/core/mcp/transports";
 import type { StdioMcpServer } from "../../../src/core/mcp/types";
-import { MCP_STDIO_NOTIFICATION_EVENT } from "../../../src/core/mcp/events";
 
 type Listener = (method: string, params?: Record<string, unknown>) => void;
 
@@ -131,7 +130,7 @@ export class NodeStdioMcpTransport implements McpTransport {
       );
     }
     for (const listener of this.listeners)
-      listener(MCP_STDIO_NOTIFICATION_EVENT, { serverId: this.server.id, exited: true });
+      listener("evir/process_exited", { serverId: this.server.id, exited: true });
   }
 
   async request(

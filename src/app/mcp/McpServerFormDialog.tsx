@@ -108,10 +108,12 @@ export function McpServerFormDialog({
               </label>
               <label className={fieldClass}>
                 <FieldLabel text={t("mcp.arguments")} />
-                <Input
+                <textarea
+                  rows={2}
                   value={form.args}
                   onChange={(event) => onFieldChange("args", event.target.value)}
-                  placeholder="-y, @modelcontextprotocol/server-filesystem"
+                  placeholder={"-y\n@modelcontextprotocol/server-filesystem"}
+                  className="w-full rounded-lg border border-input bg-surface px-3 py-2 font-mono text-[12px] text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-ring"
                 />
                 <small className="text-[10px] text-muted">{t("mcp.argumentsHint")}</small>
               </label>
@@ -123,18 +125,42 @@ export function McpServerFormDialog({
                   placeholder="/optional/cwd"
                 />
               </label>
+              <label className={fieldClass}>
+                <FieldLabel text={t("mcp.environmentVariables")} />
+                <textarea
+                  rows={2}
+                  value={form.env}
+                  onChange={(event) => onFieldChange("env", event.target.value)}
+                  placeholder={"NODE_ENV=production\nAPI_BASE=https://api.example.com"}
+                  className="w-full rounded-lg border border-input bg-surface px-3 py-2 font-mono text-[12px] text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+                <small className="text-[10px] text-muted">{t("mcp.envHint")}</small>
+              </label>
             </>
           ) : (
-            <label className={fieldClass}>
-              <FieldLabel text={t("mcp.url")} required />
-              <Input
-                value={form.url}
-                aria-invalid={Boolean(errors.url)}
-                onChange={(event) => onFieldChange("url", event.target.value)}
-                placeholder="https://example.com/mcp"
-              />
-              <FieldError message={errors.url} />
-            </label>
+            <>
+              <label className={fieldClass}>
+                <FieldLabel text={t("mcp.url")} required />
+                <Input
+                  value={form.url}
+                  aria-invalid={Boolean(errors.url)}
+                  onChange={(event) => onFieldChange("url", event.target.value)}
+                  placeholder="https://example.com/mcp"
+                />
+                <FieldError message={errors.url} />
+              </label>
+              <label className={fieldClass}>
+                <FieldLabel text={t("mcp.headers")} />
+                <textarea
+                  rows={2}
+                  value={form.headers}
+                  onChange={(event) => onFieldChange("headers", event.target.value)}
+                  placeholder={"X-Custom-Header: value"}
+                  className="w-full rounded-lg border border-input bg-surface px-3 py-2 font-mono text-[12px] text-foreground placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+                <small className="text-[10px] text-muted">{t("mcp.headersHint")}</small>
+              </label>
+            </>
           )}
         </div>
         <div className="flex items-center gap-1.5 rounded-lg border border-warning/35 bg-warning/[0.07] px-3 py-2 text-[11.5px] text-warning">

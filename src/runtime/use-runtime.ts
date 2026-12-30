@@ -6,18 +6,32 @@ import type { EvirRuntime } from "./types";
 // helpers) must not construct the tool registry, harness, and workflow
 // registries at load time.
 let runtime: EvirRuntime | undefined;
+let componentConfigLoaded = false;
 
 function resolveRuntime(): EvirRuntime {
   if (!runtime) {
     runtime = createRuntime();
-    // Component switches live in structured storage, so the runtime is built
-    // first and the stored configuration is reconciled in once it loads. A
-    // failed load must never block the app: defaults stay in effect.
-    void loadComponentConfiguration()
-      .then((configuration) => runtime?.componentRuntime?.reconcile(configuration))
-      .catch(() => undefined);
   }
   return runtime;
+}
+
+/**
+ * Sync persisted component switches into the live runtime after storage has
+ * been initialized. Safe to call more than once; later calls are no-ops unless
+ * `force` is set.
+ */
+export async function syncComponentConfiguration(force = false): Promise<void> {
+  const active = resolveRuntime();
+  if (componentConfigLoaded && !force) return;
+  try {
+    const configuration = await loadComponentConfiguration();
+    if (Object.keys(configuration).length > 0) {
+      active.componentRuntime?.patchConfiguration(configuration);
+    }
+    componentConfigLoaded = true;
+  } catch {
+    // A failed load must never block startup: defaults stay in effect.
+  }
 }
 
 export function isNativeDesktopRuntime(): boolean {

@@ -141,11 +141,16 @@ export function ChatComposer({
   const [slashDismissed, setSlashDismissed] = useState(false);
   const inputRef = useRef(input);
   inputRef.current = input;
-  const slashOpen = input.startsWith("/") && !slashDismissed && !streaming;
+  const slashTrigger: "/" | "$" | null = input.startsWith("/")
+    ? "/"
+    : input.startsWith("$")
+      ? "$"
+      : null;
+  const slashOpen = slashTrigger !== null && !slashDismissed && !streaming;
 
   useEffect(() => {
-    if (!input.startsWith("/")) setSlashDismissed(false);
-  }, [input]);
+    if (slashTrigger === null) setSlashDismissed(false);
+  }, [slashTrigger]);
 
   // Browser Annotation (§37): a picked element arrives as a structured
   // payload and becomes a Browser Feedback draft the user completes and
@@ -304,10 +309,15 @@ export function ChatComposer({
             <SlashPalette
               ref={slashPaletteRef}
               query={input.slice(1)}
+              skillsOnly={slashTrigger === "$"}
               anchorRef={composerFormRef}
               projectScoped={projectScoped && !isWebTarget}
               capabilities={slashCapabilities}
               onAction={handleSlashAction}
+              onPluginCommand={(template) => {
+                onInputChange(template);
+                textareaRef.current?.focus();
+              }}
               onDone={() => {
                 onInputChange("");
                 setSlashDismissed(false);

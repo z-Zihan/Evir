@@ -6,6 +6,7 @@ import type { ProviderClient, ProviderTurn } from "./provider-client";
 import { loadRules } from "./rules";
 import { createSharedToolRuntime, type SharedToolRuntime } from "./shared-tools";
 import { SkillStore } from "./skills";
+import { SUBAGENT_TOOL_NAME, subagentToolDefinition } from "./subagent";
 import type { ConversationMode, ProviderConfig } from "./types";
 import { ViewAgentAccess } from "./view-agent-access";
 import { readSettings, type ViewOutput, type ViewStores } from "./view-state";
@@ -222,7 +223,24 @@ export class ViewTurn {
               onDelta,
               requestApproval: (request) => this.access.requestApproval(request, signal),
               permission: runPermission,
-              tools: [...shared.tools, ...this.stores.mcp.tools()],
+              tools: [
+                ...shared.tools,
+                ...(mode === "agent"
+                  ? [
+                      {
+                        name: SUBAGENT_TOOL_NAME,
+                        description: subagentToolDefinition().description,
+                        risk: "read" as const,
+                        parameters: subagentToolDefinition().parameters,
+                        execute: () =>
+                          Promise.reject(
+                            new Error("The agent tool must be dispatched by the AgentRunner."),
+                          ),
+                      },
+                    ]
+                  : []),
+                ...this.stores.mcp.tools(),
+              ],
               maxSteps: readSettings().maxSteps,
               modelOptions: modelOptions(credentials.config),
               onUsage: (usage) => void this.recordUsage(runSessionId, usage),

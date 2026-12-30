@@ -6,6 +6,7 @@ import {
   MAX_MCP_SCHEMA_BYTES,
   MAX_MCP_TOOL_COUNT,
   McpProtocolError,
+  isSupportedMcpProtocolVersion,
   parseCallToolResult,
   parseInitializeResult,
   parseListResourcesResult,
@@ -162,7 +163,7 @@ export class McpClient {
           options,
         ),
       );
-      if (initialize.protocolVersion !== MCP_PROTOCOL_VERSION) {
+      if (!isSupportedMcpProtocolVersion(initialize.protocolVersion)) {
         throw new McpProtocolError(
           `Unsupported MCP protocol version: ${initialize.protocolVersion}`,
         );

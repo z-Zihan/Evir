@@ -82,6 +82,7 @@ async function publishContributions(plugins: PluginRecord[]): Promise<void> {
         pluginName: plugin.name,
         id: command.id,
         description: command.description ?? `${plugin.name} command`,
+        promptTemplate: command.promptTemplate ?? "",
         run: () => {
           // Declarative behavior: insert the prompt template into the
           // composer. No arbitrary code ever runs.
@@ -237,6 +238,7 @@ export const usePluginStore = create<PluginState>((set, get) => ({
     const next = get().plugins.filter((plugin) => plugin.id !== pluginId);
     set({ plugins: next });
     await publishContributions(next);
+    await useSkillStore.getState().purgePluginSkills(pluginId);
     logger.info("skill", "plugin.uninstalled", { pluginId });
   },
 

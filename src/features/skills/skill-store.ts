@@ -20,6 +20,8 @@ interface SkillState {
   loadSkills: () => Promise<void>;
   /** Plugin-contributed skills (§42): merged live from the plugin lifecycle. */
   mergePluginSkills: (entries: PluginSkillEntry[]) => Promise<void>;
+  /** Remove stale enabledSkillIds entries left behind by an uninstalled plugin. */
+  purgePluginSkills: (pluginId: string) => Promise<void>;
   toggleSkill: (id: string) => Promise<void>;
   isEnabled: (id: string) => boolean;
   getEnabledContent: (selectedIds?: ReadonlySet<string>) => Promise<string>;
@@ -97,6 +99,7 @@ export const useSkillStore = create<SkillState>((set, get) => ({
             manifest: entry.manifest,
             rootPath: "",
             builtIn: false,
+            pluginId: entry.pluginId,
           })),
         ];
 
@@ -138,6 +141,15 @@ export const useSkillStore = create<SkillState>((set, get) => ({
     // Re-run the load so the catalog (and routing) reflects the new set; the
     // loadPromise guard makes concurrent callers collapse into one pass.
     await get().loadSkills();
+  },
+
+  purgePluginSkills: async (pluginId) => {
+    const prefix = `${pluginId}--`;
+    const { enabledSkillIds } = get();
+    const next = new Set([...enabledSkillIds].filter((id) => !id.startsWith(prefix)));
+    if (next.size === enabledSkillIds.size) return;
+    await persistEnabledIds(next);
+    set({ enabledSkillIds: next });
   },
 
   toggleSkill: async (id: string) => {
@@ -221,6 +233,12 @@ export const useSkillStore = create<SkillState>((set, get) => ({
   },
 
   uninstallSkill: async (id) => {
+    const target = get().skills.find((s) => s.manifest.id === id);
+    if (target?.builtIn || target?.pluginId) {
+      throw new Error(
+        `Skill "${id}" is managed by ${target.pluginId ? `plugin ${target.pluginId}` : "Evir"}`,
+      );
+    }
     await getStructuredStorage().delete("settings", `skill:${id}`);
     set((state) => ({
       skills: state.skills.filter((s) => s.manifest.id !== id),

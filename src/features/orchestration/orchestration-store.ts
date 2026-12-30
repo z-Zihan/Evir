@@ -28,6 +28,7 @@ interface OrchestrationState {
   snapshotFor: (conversationId: string | null | undefined) => OrchestrationSnapshot | null;
   setCurrent: (snapshot: OrchestrationSnapshot | null) => void;
   setPreparing: (preparing: TaskPreparationState | null) => void;
+  clearPreparing: (conversationId: string) => void;
   setPreparationStage: (conversationId: string, stage: TaskPreparationState["stage"]) => void;
   /** Repoints the view mirrors when the user switches conversations. */
   setViewedConversation: (conversationId: string | null) => void;
@@ -107,6 +108,19 @@ export const useOrchestrationStore = create<OrchestrationState>((set, get) => ({
       return {
         preparingByConversation,
         preparingFallbackId: next.preparingFallbackId,
+        preparing: mirrorPreparing(next),
+      };
+    }),
+  clearPreparing: (conversationId) =>
+    set((state) => {
+      const preparingByConversation = { ...state.preparingByConversation };
+      delete preparingByConversation[conversationId];
+      const preparingFallbackId =
+        state.preparingFallbackId === conversationId ? null : state.preparingFallbackId;
+      const next = { ...state, preparingByConversation, preparingFallbackId };
+      return {
+        preparingByConversation,
+        preparingFallbackId,
         preparing: mirrorPreparing(next),
       };
     }),

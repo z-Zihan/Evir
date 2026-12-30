@@ -112,7 +112,7 @@ export function createRuntime(options: CreateRuntimeOptions = {}): EvirRuntime {
           : runtime.structuredStorage!;
       return new McpRuntimeService(
         componentRuntime,
-        options.componentConfiguration,
+        undefined,
         tauriIpc
           ? () => new McpClient({ invoke: tauriIpc.tauriInvoke, listen: tauriIpc.tauriListen })
           : undefined,

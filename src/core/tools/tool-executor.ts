@@ -118,8 +118,9 @@ export class ToolExecutor {
     }
     if (signal?.aborted) return failure("Tool execution cancelled", "tool_cancelled");
 
+    const commandScopeId = runtime.commandScopeId ?? call?.runId ?? call?.conversationId;
     const cancelActiveCommands = () => {
-      void runtime.storage?.cancelActiveCommands();
+      void runtime.storage?.cancelActiveCommands(commandScopeId);
     };
     signal?.addEventListener("abort", cancelActiveCommands, { once: true });
     try {

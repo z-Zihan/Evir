@@ -9,7 +9,7 @@ import type {
 import type { EvirRuntime } from "../../runtime/types";
 import { getRuntime } from "../../runtime/use-runtime";
 import { TOOL_DENIED } from "../../core/tools/tool-executor";
-import { popRunRoot, pushRunRoot } from "../../core/workspace/active-root";
+import { popRunScope, pushRunScope } from "../../core/workspace/active-root";
 import { permissionContextForRunWithGrants } from "../projects/run-permission";
 import { useProviderStore } from "../provider/provider-store";
 import {
@@ -133,16 +133,33 @@ export async function executeApproved(
   // after the user switched projects — still executes in the original project.
   // §19: the context includes the project's scoped grants, so an approval
   // continuation does not silently demote back to per-call prompts.
-  if (pending.workspaceRoot !== undefined) {
-    pushRunRoot(
-      pending.workspaceRoot,
-      await permissionContextForRunWithGrants(pending.workspaceRoot),
-    );
-  }
+  const root = pending.workspaceRoot ?? null;
+  const permContext =
+    pending.workspaceRoot !== undefined
+      ? await permissionContextForRunWithGrants(pending.workspaceRoot)
+      : null;
+  const runId = pending.orchestration?.runId ?? pending.agentRun.id;
+  const commandScopeId = `${pending.conversationId}:${runId}`;
+  const scopeToken = pending.workspaceRoot !== undefined ? pushRunScope(root, permContext) : null;
+  const scopedRuntime: EvirRuntime = runtime.storage?.withScope
+    ? {
+        ...runtime,
+        ...(permContext !== null
+          ? { permissionContext: permContext }
+          : runtime.permissionContext !== undefined
+            ? { permissionContext: runtime.permissionContext }
+            : {}),
+        commandScopeId,
+        storage: runtime.storage.withScope({
+          ...(pending.workspaceRoot !== undefined ? { root, permissionContext: permContext } : {}),
+          commandScopeId,
+        }),
+      }
+    : { ...runtime, commandScopeId };
   try {
-    return await executeApprovedBound(pending, runtime, persist, signal);
+    return await executeApprovedBound(pending, scopedRuntime, persist, signal);
   } finally {
-    if (pending.workspaceRoot !== undefined) popRunRoot();
+    if (scopeToken !== null) popRunScope(scopeToken);
   }
 }
 
@@ -154,6 +171,53 @@ async function executeApprovedBound(
 ): Promise<{ messages: AgentMessage[]; msg: MessageRecord; resolvedTurn: AgentLoopTurn }> {
   const startedAt = Date.now();
   const runId = pending.orchestration?.runId ?? pending.agentRun.id;
+  const harness = runtime.harnessMiddlewareRegistry;
+  const allowedToolIds = new Set(runtime.toolRegistry?.list().map(({ id }) => id) ?? []);
+  const effectiveArgs = pending.args;
+  if (harness) {
+    const before = await harness.dispatch({
+      type: "tool-call",
+      conversationId: pending.conversationId,
+      runId,
+      phase: "before-execute",
+      mode: runtime.mode ?? "agent",
+      toolName: pending.toolName,
+      arguments: effectiveArgs,
+      allowedToolIds,
+      blocked: false,
+    });
+    if (before.blocked) {
+      const blockedReplacement: ToolResultRecord = {
+        toolCallId: pending.toolCallId,
+        toolName: pending.toolName,
+        success: false,
+        output: before.loopSignal?.summary ?? "Tool execution blocked by policy",
+        error: "tool_blocked",
+        startedAt,
+        completedAt: Date.now(),
+        durationMs: Date.now() - startedAt,
+      };
+      const blockedResults = resolveResults(pending.turn, pending.toolCallId, blockedReplacement);
+      const blockedMessages = [...pending.messages];
+      appendResolvedMessages(blockedMessages, pending.turn, blockedResults);
+      const blockedTurn: AgentLoopTurn = {
+        stream: pending.turn.stream,
+        ...(pending.turn.toolCalls ? { toolCalls: pending.turn.toolCalls } : {}),
+        toolResults: blockedResults,
+      };
+      const msg = await persistTurn(
+        blockedTurn,
+        pending.conversationId,
+        pending.turn.stream.content,
+        persist,
+      );
+      return {
+        messages: blockedMessages,
+        msg,
+        resolvedTurn: blockedTurn,
+      };
+    }
+  }
   logger.info("tool", "agent.tool-started", {
     conversationId: pending.conversationId,
     runId,
@@ -164,7 +228,7 @@ async function executeApprovedBound(
   const snapshotsBefore = runtime.agentRun ? runtime.agentRun.snapshots.length : 0;
   const approvedResult = await runtime.toolExecutor?.execute(
     pending.toolName,
-    pending.args,
+    effectiveArgs,
     runtime,
     true,
     signal,
@@ -187,6 +251,20 @@ async function executeApprovedBound(
     completedAt,
     durationMs: completedAt - startedAt,
   };
+  if (harness) {
+    await harness.dispatch({
+      type: "tool-call",
+      conversationId: pending.conversationId,
+      runId,
+      phase: "after-execute",
+      mode: runtime.mode ?? "agent",
+      toolName: pending.toolName,
+      arguments: effectiveArgs,
+      result: replacement,
+      allowedToolIds,
+      blocked: false,
+    });
+  }
   // Approved executions drive the same real-time workspace updates as
   // in-loop executions (write after approval must appear in Changes/Files).
   emitWorkspaceToolEvent({

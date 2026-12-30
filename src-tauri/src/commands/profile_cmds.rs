@@ -97,6 +97,10 @@ pub(crate) fn profiles_set_active(app: AppHandle, profile_id: String) -> Result<
         entry.last_active_at = now;
     }
     save(&app, &registry)?;
+    // Stop child processes tied to the previous profile before swapping DB.
+    crate::dev_server::kill_all(&app);
+    crate::background_tasks::kill_all(&app);
+    crate::mcp_stdio::kill_all(&app);
     // Swap the live connection: after this point every entity/db command
     // serves the new profile. The webview reloads into a clean frontend.
     let db_path = profiles::profile_db_path(&dir, &profile_id);

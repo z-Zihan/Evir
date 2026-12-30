@@ -28,17 +28,23 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+const StringMapSchema = z
+  .record(z.string().min(1).max(256), z.string().max(8_192))
+  .refine((entries) => Object.keys(entries).length <= 128);
+
 const ServerSchema = z.discriminatedUnion("transport", [
   BaseServerSchema.extend({
     transport: z.literal("stdio"),
     command: z.string().trim().min(1).max(4_096),
     args: z.array(z.string().max(8_192)).max(256),
     cwd: z.string().min(1).max(4_096).optional(),
+    env: StringMapSchema.optional(),
     envSecretRefs: SecretRefsSchema,
   }),
   BaseServerSchema.extend({
     transport: z.literal("streamable-http"),
     url: z.string().max(4_096).refine(isHttpUrl),
+    headers: StringMapSchema.optional(),
     headerSecretRefs: SecretRefsSchema,
   }),
 ]);

@@ -42,6 +42,8 @@ vi.mock("../../runtime/use-runtime", () => ({
         },
       ],
       reconcile: reconcileMock,
+      patchConfiguration: reconcileMock,
+      getConfiguration: () => ({}),
     },
   }),
 }));

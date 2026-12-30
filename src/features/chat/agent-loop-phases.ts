@@ -278,12 +278,15 @@ export async function detectPostExecuteLoop(
   const { options, harness, mode, allowedToolIds, agentRun, turns, messages } = loop;
   for (const result of results) {
     if (!harness) continue;
+    const matchedCall = calls.find(({ record }) => record.id === result.toolCallId);
     const policy = await harness.dispatch({
       type: "tool-call",
       conversationId: options.conversationId,
       runId: agentRun.id,
       phase: "after-execute",
       mode,
+      toolName: result.toolName,
+      arguments: matchedCall?.record.arguments ?? {},
       result,
       allowedToolIds,
       blocked: false,

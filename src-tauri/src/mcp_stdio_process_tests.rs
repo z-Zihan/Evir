@@ -174,3 +174,32 @@ fn stderr_is_retained_with_a_hard_bound() {
     assert!(!stderr.is_empty());
     assert!(stderr.len() <= 50_000);
 }
+
+#[test]
+fn concurrent_requests_route_independently_by_id() {
+    // Request 1 sleeps slightly longer and responds AFTER request 2.
+    // Both must receive their own matching JSON-RPC response without blocking
+    // or dropping each other.
+    let script = concat!(
+        r#"while IFS= read -r line; do "#,
+        r#"case "$line" in "#,
+        r#"*'"id":1'*) (sleep 0.15; echo '{"jsonrpc":"2.0","id":1,"result":{"which":"one"}}') & ;; "#,
+        r#"*'"id":2'*) (sleep 0.02; echo '{"jsonrpc":"2.0","id":2,"result":{"which":"two"}}') & ;; "#,
+        r#"esac; done"#
+    );
+    let process = std::sync::Arc::new(shell(script, Arc::new(|_| {})));
+    let p1 = std::sync::Arc::clone(&process);
+    let p2 = std::sync::Arc::clone(&process);
+    let t1 = std::thread::spawn(move || {
+        p1.request(json!({"jsonrpc":"2.0","id":1,"method":"slow"}), 3_000)
+    });
+    let t2 = std::thread::spawn(move || {
+        p2.request(json!({"jsonrpc":"2.0","id":2,"method":"fast"}), 3_000)
+    });
+    let r1 = t1.join().expect("t1").expect("r1");
+    let r2 = t2.join().expect("t2").expect("r2");
+    assert_eq!(r1["id"], 1);
+    assert_eq!(r1["result"]["which"], "one");
+    assert_eq!(r2["id"], 2);
+    assert_eq!(r2["result"]["which"], "two");
+}

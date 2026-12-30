@@ -30,7 +30,7 @@ const cancelledPreparations = new Set<string>();
 
 export function cancelTaskPreparation(conversationId: string): void {
   cancelledPreparations.add(conversationId);
-  useOrchestrationStore.getState().setPreparing(null);
+  useOrchestrationStore.getState().clearPreparing(conversationId);
 }
 
 async function persist(

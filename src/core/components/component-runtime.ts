@@ -214,6 +214,14 @@ export class ComponentRuntime implements ComponentRuntimePort {
     };
   }
 
+  getConfiguration(): ComponentConfigurationMap {
+    return { ...this.lastConfiguration };
+  }
+
+  patchConfiguration(patch: ComponentConfigurationMap): ComponentReconcileReport {
+    return this.reconcile({ ...this.lastConfiguration, ...patch });
+  }
+
   inspect(
     configuration: ComponentConfigurationMap = this.lastConfiguration,
   ): ComponentInspection[] {

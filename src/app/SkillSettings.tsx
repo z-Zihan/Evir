@@ -381,7 +381,7 @@ export function SkillSettings() {
   function renderSkillRow(skill: (typeof skills)[number]) {
     const isEnabled = enabledSkillIds.has(skill.manifest.id);
     const riskLevel = skill.manifest.riskLevel;
-    const isCustom = !skill.builtIn;
+    const isCustom = !skill.builtIn && !skill.pluginId;
     const locale = i18n.resolvedLanguage === "zh-CN" ? "zh-CN" : "en";
     const localization = skill.manifest.localizations?.[locale];
     const displayName = localization?.name ?? skill.manifest.name;

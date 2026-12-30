@@ -7,7 +7,7 @@ import type {
   PlanNode,
   WorkerReport,
 } from "../../core/orchestration/types";
-import { popRunRoot, pushRunRoot } from "../../core/workspace/active-root";
+import { popRunScope, pushRunScope } from "../../core/workspace/active-root";
 import { permissionContextForRoot } from "../projects/run-permission";
 import type { AgentLoopResult } from "../chat/agent-loop";
 import { logger } from "../../core/logging/logger";
@@ -123,7 +123,8 @@ async function executeNodeInner(
   if (node.kind === "approval") {
     const confirmed = useOrchestrationStore
       .getState()
-      .current?.events.some(({ type }) => type === "plan.confirmed");
+      .snapshotFor(state.input.conversationId)
+      ?.events.some(({ type }) => type === "plan.confirmed");
     return confirmed
       ? { status: "completed", summary: "Plan-level approval confirmed by the user" }
       : { status: "blocked", summary: "Plan-level approval is awaiting user confirmation" };
@@ -269,13 +270,22 @@ async function executeSubagentNode(
     node.isolation === "worktree" &&
     Boolean(rootForWorktree) &&
     typeof input.runtime.storage?.gitWorktreeCreate === "function";
-  let worktreePath: string | null = null;
-  if (isolated && rootForWorktree && input.runtime.storage?.gitWorktreeCreate) {
+  const worktreeId = node.id.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 24);
+  const existingWorktree = state.activeWorktrees.get(node.id);
+  let worktreePath: string | null = existingWorktree?.worktreePath ?? null;
+  if (
+    isolated &&
+    !existingWorktree &&
+    rootForWorktree &&
+    input.runtime.storage?.gitWorktreeCreate
+  ) {
     try {
-      worktreePath = await input.runtime.storage.gitWorktreeCreate(
-        rootForWorktree,
-        node.id.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 24),
-      );
+      worktreePath = await input.runtime.storage.gitWorktreeCreate(rootForWorktree, worktreeId);
+      state.activeWorktrees.set(node.id, {
+        worktreeId,
+        worktreePath,
+        root: rootForWorktree,
+      });
       await appendEvent(
         createRunEvent("node.started", initial.runId, input.conversationId, node.title, {
           nodeId: node.id,
@@ -291,12 +301,33 @@ async function executeSubagentNode(
   }
   const dispatcher = new AgentDispatcher({
     execute: async (assignment, workerSignal) => {
-      if (worktreePath) pushRunRoot(worktreePath, permissionContextForRoot(worktreePath));
+      const wtPerm = worktreePath ? permissionContextForRoot(worktreePath) : null;
+      const scopeToken = worktreePath ? pushRunScope(worktreePath, wtPerm) : null;
+      const baseStorage = input.runtime.storage;
+      const subagentState: OrchestratedRunState =
+        worktreePath && baseStorage?.withScope
+          ? {
+              ...state,
+              input: {
+                ...state.input,
+                runtime: {
+                  ...state.input.runtime,
+                  permissionContext: wtPerm,
+                  commandScopeId: `${state.conversationId}:${initial.runId}:${node.id}`,
+                  storage: baseStorage.withScope({
+                    root: worktreePath,
+                    permissionContext: wtPerm,
+                    commandScopeId: `${state.conversationId}:${initial.runId}:${node.id}`,
+                  }),
+                },
+              },
+            }
+          : state;
       let result;
       try {
-        result = await executeNodeLoop(state, node, workerSignal, true);
+        result = await executeNodeLoop(subagentState, node, workerSignal, true);
       } finally {
-        if (worktreePath) popRunRoot();
+        if (scopeToken !== null) popRunScope(scopeToken);
       }
       turns.push(...result.turns);
       return reportFromLoop(assignment, result);
@@ -320,11 +351,21 @@ async function executeSubagentNode(
   );
   await updateAssignment({ ...assignment, status: "running", updatedAt: Date.now() });
   const report = await dispatcher.dispatch(assignment, signal);
-  if (worktreePath && rootForWorktree && input.runtime.storage) {
-    const worktreeId = node.id.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 24);
+  const waitingApproval = approvalContexts.some(({ nodeId }) => nodeId === node.id);
+  if (waitingApproval) {
+    // Keep the isolated worktree intact until approval resolves — never merge
+    // unapproved partial writes or delete the worktree while awaiting consent.
+    await updateAssignment({ ...assignment, status: "blocked", updatedAt: Date.now() });
+    return { status: "blocked", summary: "Worker is waiting for tool approval" };
+  }
+  const trackedWorktree = state.activeWorktrees.get(node.id);
+  if (trackedWorktree && input.runtime.storage) {
     try {
-      if (report.status !== "cancelled") {
-        await input.runtime.storage.gitWorktreeMerge(rootForWorktree, worktreeId);
+      if (report.status === "completed") {
+        await input.runtime.storage.gitWorktreeMerge(
+          trackedWorktree.root,
+          trackedWorktree.worktreeId,
+        );
       }
     } catch (error) {
       await appendEvent(
@@ -338,14 +379,11 @@ async function executeSubagentNode(
         summary: `Worktree merge conflict: ${error instanceof Error ? error.message : "apply failed"}`,
       };
     } finally {
+      state.activeWorktrees.delete(node.id);
       await input.runtime.storage
-        .gitWorktreeRemove(rootForWorktree, worktreeId)
+        .gitWorktreeRemove(trackedWorktree.root, trackedWorktree.worktreeId)
         .catch(() => undefined);
     }
-  }
-  if (approvalContexts.some(({ nodeId }) => nodeId === node.id)) {
-    await updateAssignment({ ...assignment, status: "blocked", updatedAt: Date.now() });
-    return { status: "blocked", summary: "Worker is waiting for tool approval" };
   }
   const finalAssignment = { ...assignment, status: report.status, updatedAt: Date.now() };
   await appendEvent(

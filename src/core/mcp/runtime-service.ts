@@ -1,6 +1,5 @@
 import type {
   ComponentActivationContext,
-  ComponentConfigurationMap,
   ComponentDefinition,
   ComponentRuntimePort,
 } from "../components/types";
@@ -55,7 +54,6 @@ function asSnapshot(serverId: string, snapshot: McpClientSnapshot): McpServerRun
 
 export class McpRuntimeService implements McpRuntimePort {
   private readonly definitions = new Set<string>();
-  private readonly configuration: Record<string, { enabled: boolean; config?: unknown }>;
   private readonly servers = new Map<string, ServerRuntime>();
   private readonly snapshots = new Map<string, McpServerRuntimeSnapshot>();
   private readonly listeners = new Set<(snapshot: McpServerRuntimeSnapshot) => void>();
@@ -67,11 +65,13 @@ export class McpRuntimeService implements McpRuntimePort {
 
   constructor(
     private readonly componentRuntime: ComponentRuntimePort,
-    initialConfiguration: ComponentConfigurationMap = {},
+    initialConfiguration?: Record<string, { enabled: boolean; config?: unknown }>,
     private readonly createClient: () => McpClient = () => new McpClient(),
     private readonly repository?: McpServerRepository,
   ) {
-    this.configuration = { ...initialConfiguration };
+    if (initialConfiguration && Object.keys(initialConfiguration).length > 0) {
+      this.componentRuntime.patchConfiguration(initialConfiguration);
+    }
   }
 
   subscribe(listener: (snapshot: McpServerRuntimeSnapshot) => void): () => void {
@@ -198,8 +198,7 @@ export class McpRuntimeService implements McpRuntimePort {
       this.componentRuntime.register(definition);
       this.definitions.add(id);
     }
-    this.configuration[id] = { enabled: true, config: server };
-    this.componentRuntime.reconcile(this.configuration);
+    this.componentRuntime.patchConfiguration({ [id]: { enabled: true, config: server } });
     const runtime = this.servers.get(server.id);
     if (!runtime) throw new Error(`MCP component did not activate: ${server.id}`);
     await runtime.ready;
@@ -221,8 +220,7 @@ export class McpRuntimeService implements McpRuntimePort {
       await runtime.client.disconnect();
       await runtime.publisher.clear();
     }
-    this.configuration[id] = { enabled: false };
-    this.componentRuntime.reconcile(this.configuration);
+    this.componentRuntime.patchConfiguration({ [id]: { enabled: false } });
   }
 
   async restart(server: McpServerConfig): Promise<McpServerRuntimeSnapshot> {
@@ -280,8 +278,9 @@ export class McpRuntimeService implements McpRuntimePort {
     for (const serverId of this.reconnects.keys()) this.clearReconnect(serverId);
     this.desired.clear();
     await Promise.all([...this.servers.keys()].map((serverId) => this.deactivate(serverId)));
-    for (const id of this.definitions) this.configuration[id] = { enabled: false };
-    this.componentRuntime.reconcile(this.configuration);
+    const disablePatch: Record<string, { enabled: boolean }> = {};
+    for (const id of this.definitions) disablePatch[id] = { enabled: false };
+    this.componentRuntime.patchConfiguration(disablePatch);
     this.snapshots.clear();
   }
 }

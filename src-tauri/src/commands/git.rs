@@ -22,12 +22,15 @@ pub struct GitStatusResult {
     branch: Option<String>,
 }
 
+fn is_inside_git_repo(dir: &std::path::Path) -> bool {
+    dir.ancestors().any(|ancestor| ancestor.join(".git").exists())
+}
+
 /// Get git status for a directory.
 #[tauri::command(async)]
 pub(crate) fn git_status(path: String, workspace_root: String) -> Result<GitStatusResult, String> {
     let dir = validate_path_in_workspace(&path, &workspace_root)?;
-    let git_dir = dir.join(".git");
-    if !git_dir.exists() {
+    if !is_inside_git_repo(&dir) {
         return Ok(GitStatusResult {
             is_repo: false,
             entries: vec![],

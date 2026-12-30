@@ -150,13 +150,28 @@ describe("McpClient", () => {
     });
   });
 
-  it("rejects unsupported negotiated protocol versions", async () => {
+  it("accepts standard MCP protocol versions and rejects unsupported ones", async () => {
+    const supported = new FixtureTransport();
+    const reqSupported = supported.request.bind(supported);
+    supported.request = (method, params = {}) =>
+      method === "initialize"
+        ? Promise.resolve({
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            serverInfo: { name: "older-standard" },
+          })
+        : reqSupported(method, params);
+    const okClient = new McpClient({ openTransport: () => Promise.resolve(supported) });
+    await okClient.connect(server);
+    expect(okClient.getSnapshot().state).toBe("ready");
+    expect(okClient.getSnapshot().protocolVersion).toBe("2024-11-05");
+
     const transport = new FixtureTransport();
     const request = transport.request.bind(transport);
     transport.request = (method, params = {}) =>
       method === "initialize"
         ? Promise.resolve({
-            protocolVersion: "2024-11-05",
+            protocolVersion: "1999-01-01",
             capabilities: {},
             serverInfo: { name: "old" },
           })

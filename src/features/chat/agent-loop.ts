@@ -5,7 +5,11 @@ import type {
   ToolSource,
 } from "../../core/providers/tool-registry";
 import type { ProviderRecord, ToolCallRecord, ToolResultRecord } from "../../core/storage/db";
-import { getActiveWorkspaceRoot, popRunRoot, pushRunRoot } from "../../core/workspace/active-root";
+import {
+  getActiveWorkspaceRoot,
+  popRunScope,
+  pushRunScope,
+} from "../../core/workspace/active-root";
 import { TOOL_PERMISSION_REQUIRED } from "../../core/tools/tool-executor";
 import { logger } from "../../core/logging/logger";
 import type { PermissionContext } from "../../core/security/permission-profiles";
@@ -249,25 +253,43 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const runRoot = binding.root ?? getActiveWorkspaceRoot();
   const permissionContext =
     binding.permissionContext ?? (await permissionContextForRunWithGrants(runRoot));
-  pushRunRoot(runRoot, permissionContext);
+  const runId = options.runtime.agentRun?.id ?? crypto.randomUUID();
+  const commandScopeId = `${options.conversationId}:${runId}`;
+  const scopeToken = pushRunScope(runRoot, permissionContext);
+  const scopedRuntime: EvirRuntime = options.runtime.storage?.withScope
+    ? {
+        ...options.runtime,
+        commandScopeId,
+        permissionContext,
+        storage: options.runtime.storage.withScope({
+          root: runRoot,
+          permissionContext,
+          commandScopeId,
+        }),
+      }
+    : { ...options.runtime, commandScopeId, permissionContext };
   try {
     await logRunContext({
       conversationId: options.conversationId,
-      runId: options.runtime.agentRun?.id ?? "pending",
+      runId,
       binding,
       source: binding.permissionContext ? "conversation-project" : "legacy-fallback",
     });
-    return await runAgentLoopBound(options, permissionContext);
+    return await runAgentLoopBound(
+      { ...options, runtime: scopedRuntime },
+      permissionContext,
+      runRoot,
+    );
   } finally {
-    popRunRoot();
+    popRunScope(scopeToken);
   }
 }
 
 async function runAgentLoopBound(
   options: AgentLoopOptions,
   permissionContext: PermissionContext | null,
+  runRoot: string | null,
 ): Promise<AgentLoopResult> {
-  const runRoot = getActiveWorkspaceRoot();
   const startedAt = Date.now();
   const turns: AgentLoopTurn[] = [];
   const messages = [...options.messages];

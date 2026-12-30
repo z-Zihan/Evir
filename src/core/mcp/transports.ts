@@ -103,7 +103,10 @@ export class StdioMcpTransport implements McpTransport {
     invoke: InvokeFn,
     listen: ListenFn,
   ): Promise<StdioMcpTransport> {
-    const env = await resolveSecretRefs(server.envSecretRefs, invoke);
+    const env = {
+      ...(server.env ?? {}),
+      ...(await resolveSecretRefs(server.envSecretRefs, invoke)),
+    };
     const started = await invoke<{ pid: number }>("mcp_stdio_start", {
       request: {
         serverId: server.id,

@@ -126,6 +126,10 @@ export function PrivacySettings() {
 
   const clearMcp = () =>
     clearData(async () => {
+      const mcpRuntime = await getRuntime()
+        .getMcpRuntime?.()
+        .catch(() => undefined);
+      await mcpRuntime?.dispose().catch(() => undefined);
       await getStructuredStorage().clear("mcp_servers");
       useMcpStore.setState({ servers: [] });
     });
@@ -137,6 +141,10 @@ export function PrivacySettings() {
       for (const conversationId of Object.keys(chat.streamSlots ?? {})) {
         chat.stopGeneration(conversationId);
       }
+      const mcpRuntime = await getRuntime()
+        .getMcpRuntime?.()
+        .catch(() => undefined);
+      await mcpRuntime?.dispose().catch(() => undefined);
       const providers = await getStructuredStorage().readAll<ProviderRecord>("providers");
       if (isNativeDesktopRuntime()) {
         const nativeStorage = getRuntime().storage;
@@ -153,6 +161,7 @@ export function PrivacySettings() {
         { type: "clear", entity: "attachments" },
         { type: "clear", entity: "usage_records" },
         { type: "clear", entity: "mcp_servers" },
+        { type: "clear", entity: "plugins" },
         { type: "clear", entity: "memories" },
         { type: "clear", entity: "settings" },
       ]);
@@ -161,6 +170,8 @@ export function PrivacySettings() {
       useUsageStore.setState({ records: [] });
       useMcpStore.setState({ servers: [] });
       useMemoryStore.setState({ memories: [], enabled: true, error: null });
+      const { usePluginStore } = await import("../features/plugins/plugin-store");
+      await usePluginStore.getState().load();
     });
 
   return (

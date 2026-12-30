@@ -17,6 +17,8 @@ export interface PluginSlashCommand {
   /** Command id without the leading slash, e.g. "translate". */
   id: string;
   description: string;
+  /** Optional prompt template passed directly to composer without DOM-event race. */
+  promptTemplate?: string;
   /** Executed when the user selects the command from the slash palette. */
   run: () => void | Promise<void>;
 }

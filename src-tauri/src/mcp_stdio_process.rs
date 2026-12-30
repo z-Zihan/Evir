@@ -24,12 +24,23 @@ pub(crate) struct McpProcessStatus {
     pub stderr: String,
 }
 
+type PendingResponseMap = HashMap<String, mpsc::Sender<Result<Value, String>>>;
+
 pub(crate) struct McpProcessHandle {
     cancelled: AtomicBool,
     inner: Mutex<McpProcess>,
-    // Kept OUTSIDE the process mutex: waiting for a response (up to the
-    // request timeout) must not block status()/stop() or a concurrent request.
-    responses: Mutex<mpsc::Receiver<Result<Value, String>>>,
+    // Per-request-id response router: concurrent JSON-RPC calls register their
+    // own channel by id so stdout replies route directly without blocking or
+    // stealing another caller's response.
+    pending: Arc<Mutex<PendingResponseMap>>,
+}
+
+fn json_rpc_id_key(id: &Value) -> String {
+    match id {
+        Value::String(s) => format!("s:{s}"),
+        Value::Number(n) => format!("n:{n}"),
+        other => format!("o:{other}"),
+    }
 }
 
 struct McpProcess {
@@ -111,18 +122,27 @@ fn read_bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, Strin
     }
 }
 
+fn fail_all_pending(pending: &Arc<Mutex<PendingResponseMap>>, error: String) {
+    if let Ok(mut map) = pending.lock() {
+        for (_, tx) in map.drain() {
+            let _ = tx.send(Err(error.clone()));
+        }
+    }
+}
+
 fn read_stdout(
     stdout: impl Read,
     notify: Arc<dyn Fn(Value) + Send + Sync>,
-    tx: mpsc::Sender<Result<Value, String>>,
+    pending: Arc<Mutex<PendingResponseMap>>,
 ) {
     let mut reader = BufReader::new(stdout);
+    let mut fatal_error: Option<String> = None;
     loop {
         let line = match read_bounded_line(&mut reader) {
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(error) => {
-                let _ = tx.send(Err(error));
+                fatal_error = Some(error);
                 break;
             }
         };
@@ -133,24 +153,25 @@ fn read_stdout(
         let message = match serde_json::from_str::<Value>(line.trim_end()) {
             Ok(message) => message,
             Err(_) => {
-                let _ = tx.send(Err("MCP server emitted invalid JSON on stdout".to_owned()));
+                fatal_error = Some("MCP server emitted invalid JSON on stdout".to_owned());
                 break;
             }
         };
-        if message.get("id").is_some() {
-            if tx.send(Ok(message)).is_err() {
-                return;
+        if let Some(id) = message.get("id") {
+            let key = json_rpc_id_key(id);
+            let target = pending.lock().ok().and_then(|mut map| map.remove(&key));
+            if let Some(tx) = target {
+                let _ = tx.send(Ok(message));
             }
         } else if message.get("method").is_some() {
             notify(message);
         } else {
-            let _ = tx.send(Err(
-                "MCP server emitted an invalid JSON-RPC message".to_owned()
-            ));
+            fatal_error = Some("MCP server emitted an invalid JSON-RPC message".to_owned());
             break;
         }
     }
-    drop(tx);
+    let reason = fatal_error.unwrap_or_else(|| "MCP server closed stdout".to_owned());
+    fail_all_pending(&pending, reason);
     notify(serde_json::json!({
         "jsonrpc": "2.0",
         "method": "evir/process_exited"
@@ -239,8 +260,9 @@ impl McpProcessHandle {
         let stderr = Arc::new(Mutex::new(String::new()));
         let stderr_target = Arc::clone(&stderr);
         std::thread::spawn(move || read_stderr(stderr_pipe, stderr_target));
-        let (response_tx, response_rx) = mpsc::channel();
-        std::thread::spawn(move || read_stdout(stdout, notify, response_tx));
+        let pending: Arc<Mutex<PendingResponseMap>> = Arc::new(Mutex::new(HashMap::new()));
+        let reader_pending = Arc::clone(&pending);
+        std::thread::spawn(move || read_stdout(stdout, notify, reader_pending));
         Ok(Self {
             cancelled: AtomicBool::new(false),
             inner: Mutex::new(McpProcess {
@@ -248,7 +270,7 @@ impl McpProcessHandle {
                 stdin,
                 _stderr: stderr,
             }),
-            responses: Mutex::new(response_rx),
+            pending,
         })
     }
 
@@ -269,7 +291,16 @@ impl McpProcessHandle {
             .get("id")
             .cloned()
             .ok_or("MCP request id is required")?;
+        let id_key = json_rpc_id_key(&expected_id);
+        let (tx, rx) = mpsc::channel();
         {
+            let mut map = self
+                .pending
+                .lock()
+                .map_err(|_| "MCP pending map is poisoned".to_owned())?;
+            map.insert(id_key.clone(), tx);
+        }
+        let write_result = {
             let mut process = self
                 .inner
                 .lock()
@@ -280,39 +311,39 @@ impl McpProcessHandle {
                 .map_err(|error| error.to_string())?
                 .is_some()
             {
-                return Err("MCP server exited".to_owned());
+                Err("MCP server exited".to_owned())
+            } else {
+                write_message(&mut process, &request)
             }
-            write_message(&mut process, &request)?;
-            // Lock released before waiting so status()/stop() stay responsive.
+        };
+        if let Err(error) = write_result {
+            if let Ok(mut map) = self.pending.lock() {
+                map.remove(&id_key);
+            }
+            return Err(error);
         }
         let timeout = Duration::from_millis(timeout_ms);
         let deadline = Instant::now() + timeout;
-        loop {
+        let outcome = loop {
             if self.cancelled.load(Ordering::SeqCst) {
-                return Err("MCP request cancelled".to_owned());
+                break Err("MCP request cancelled".to_owned());
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(format!("MCP request timed out after {timeout_ms}ms"));
+                break Err(format!("MCP request timed out after {timeout_ms}ms"));
             }
-            let responses = self
-                .responses
-                .lock()
-                .map_err(|_| "MCP process is poisoned".to_owned())?;
-            match responses.recv_timeout(remaining.min(Duration::from_millis(50))) {
-                Ok(Ok(response)) if response.get("id") == Some(&expected_id) => {
-                    return Ok(response)
-                }
-                // Stale reply to an earlier timed-out request: drain it and
-                // keep waiting for ours instead of failing this request.
-                Ok(Ok(_)) => continue,
-                Ok(Err(error)) => return Err(error),
+            match rx.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                Ok(result) => break result,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("MCP server closed stdout".to_owned())
+                    break Err("MCP server closed stdout".to_owned());
                 }
             }
+        };
+        if let Ok(mut map) = self.pending.lock() {
+            map.remove(&id_key);
         }
+        outcome
     }
 
     pub fn send(&self, message: Value) -> Result<(), String> {

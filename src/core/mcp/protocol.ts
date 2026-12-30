@@ -2,6 +2,16 @@ import { z } from "zod";
 import type { McpTool } from "./types";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set([
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25",
+]);
+
+export function isSupportedMcpProtocolVersion(version: string): boolean {
+  return SUPPORTED_MCP_PROTOCOL_VERSIONS.has(version);
+}
 export const DEFAULT_MCP_REQUEST_TIMEOUT_MS = 60_000;
 export const MAX_MCP_RESPONSE_BYTES = 5 * 1024 * 1024;
 export const MAX_MCP_TOOL_COUNT = 2_000;
