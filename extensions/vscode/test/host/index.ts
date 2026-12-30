@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { createSharedToolRuntime } from "../../src/shared-tools";
+import { createSharedToolRuntime, type WorkspaceStoragePort } from "../../src/shared-tools";
 
 export async function run(): Promise<void> {
   const extension = vscode.extensions.getExtension("zZihan.evir");
@@ -111,11 +112,107 @@ async function sharedWriteToolsReachDisk(): Promise<void> {
 
   await vscode.commands.executeCommand("workbench.action.closeAllEditors");
   await dirtyEditorBlocksWrites(dir, tool, signal, source);
+  await workspaceBoundary(folder.uri.fsPath, dir, tool, signal, shared.storage);
 }
 
 type ToolLookup = (name: string) => {
   execute(args: unknown, signal: AbortSignal): Promise<string>;
 };
+
+/** Every run gets fresh destinations so an earlier write cannot mask a creation or refusal. */
+async function workspaceBoundary(
+  root: string,
+  dir: string,
+  tool: ToolLookup,
+  signal: AbortSignal,
+  storage: WorkspaceStoragePort,
+): Promise<void> {
+  const outside = await fs.mkdtemp(path.join(tmpdir(), "evir-outside-"));
+  const base = path.join(dir, path.basename(outside));
+  const inside = path.join(base, "real-dir");
+  await fs.mkdir(inside, { recursive: true });
+  await fs.symlink(outside, path.join(base, "link-to-outside"), "dir");
+  await fs.symlink(inside, path.join(base, "link-inside"), "dir");
+  const external = path.join(outside, "file.js");
+  const fileLink = path.join(base, "file-link.js");
+  await fs.writeFile(external, "// before\n");
+  await fs.symlink(external, fileLink, "file");
+  console.log("[boundary] fixtures", base, outside);
+
+  for (const name of ["write_file", "apply_patch"]) {
+    const file = name === "write_file" ? "new.js" : "existing.js";
+    const check = async (target: string, real: string, allowed: boolean) => {
+      const write = name === "write_file";
+      const before = !write || real === external ? "// before\n" : null;
+      if (before !== null) await fs.writeFile(real, before);
+      const args = write
+        ? { path: target, content: "// after\n" }
+        : { path: target, old_content: "before", new_content: "after" };
+      const out = await tool(name)
+        .execute(args, signal)
+        .catch((e: unknown) => String(e));
+      const disk = await fs.readFile(real, "utf8").catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "ENOENT") throw e;
+        return null;
+      });
+      console.log("[boundary]", JSON.stringify({ name, target, out, disk }));
+      assert.equal(disk, allowed ? "// after\n" : before, name + " on " + target);
+      if (allowed) assert.match(out, write ? /^wrote 9 bytes/ : /^patched /);
+      else assert.match(out, /outside the authorized workspaces/);
+    };
+    await check(path.join(base, "link-to-outside", file), path.join(outside, file), false);
+    await check(fileLink, external, false);
+    assert.equal(await fs.readlink(fileLink), external);
+    await check(path.join(base, "link-inside", "a.js"), path.join(inside, "a.js"), true);
+  }
+  await checkBoundaryTraversal(base, outside, storage);
+  await checkRootCase(root, base, storage);
+}
+
+async function checkBoundaryTraversal(
+  base: string,
+  outside: string,
+  storage: WorkspaceStoragePort,
+): Promise<void> {
+  const missing = path.join(outside, "missing.js");
+  const dangling = path.join(base, "dangling.js");
+  await fs.symlink(missing, dangling, "file");
+  await assert.rejects(storage.writeFile(dangling, "blocked"), /unresolved symbolic link/);
+  await assert.rejects(fs.lstat(missing), { code: "ENOENT" });
+  await assert.rejects(
+    storage.readFile(path.join(base, "file-link.js")),
+    /outside the authorized workspaces/,
+  );
+  console.log("[boundary] dangling link and external read refused");
+
+  const entries = await storage.listDir(base);
+  assert.deepEqual(
+    entries.map((entry) => entry.name),
+    ["link-inside", "real-dir"],
+  );
+  assert.ok(entries.every((entry) => entry.is_dir));
+  const hits = await storage.searchFiles(base, ".js");
+  assert.deepEqual(hits, [
+    path.join(base, "link-inside", "a.js"),
+    path.join(base, "real-dir", "a.js"),
+  ]);
+  console.log("[boundary] listing and search followed only the internal link");
+}
+
+async function checkRootCase(
+  root: string,
+  base: string,
+  storage: WorkspaceStoragePort,
+): Promise<void> {
+  const upper = path.join(path.dirname(root), path.basename(root).toUpperCase());
+  const original = await fs.stat(root);
+  const alternate = await fs.stat(upper).catch(() => undefined);
+  if (alternate?.ino !== original.ino || alternate.dev !== original.dev) return;
+  const real = path.join(base, "adapter.js");
+  await storage.writeFile(path.join(upper, path.relative(root, real)), "// after\n");
+  assert.equal(await fs.readFile(real, "utf8"), "// after\n");
+  console.log("[boundary] adapter case OK");
+}
 
 /**
  * A file open with UNSAVED changes must not be written behind the editor's back. Observed in this

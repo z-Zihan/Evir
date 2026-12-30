@@ -6,10 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const join = path.join.bind(path);
 
-// In-memory vscode.fs double. Enough surface for VSCodeWorkspaceStorage: workspace.fs.{readFile,
-// writeFile, readDirectory, stat, createDirectory, delete}, workspace.fs, Uri.joinPath/file,
-// WorkspaceEdit/Range/Position, File Type flags. `applyEdit` behaves like the real one: it edits an
-// in-memory document (left dirty), NOT the file on disk — so a patch that relies on it is caught.
+// VS Code double: applyEdit only dirties a document, while workspace.fs.writeFile updates disk.
 const disk = new Map<string, Uint8Array>();
 const dirtyDocuments = new Map<string, string>();
 const dirs = new Set<string>();
@@ -128,9 +125,14 @@ vi.mock("vscode", () => {
 });
 
 const { VSCodeWorkspaceStorage } = await import("../src/vscode-storage-adapter");
+const { assertNoUnsavedEditor } = await import("../src/unsaved-editor-guard");
+const { Uri } = await import("vscode");
 
 const ROOT = "/ws/project";
 const SNAP = "/global/snapshots";
+const REAL = `${ROOT}/real`;
+const LINK = `${ROOT}/link`;
+const failWith = new Map<string, string>();
 
 function setFolders(...paths: string[]) {
   workspaceFolders = paths.map((p) => ({ uri: { fsPath: p }, name: p.split("/").pop()! }));
@@ -144,6 +146,18 @@ beforeEach(() => {
   activeTextEditor = undefined;
   setFolders(ROOT);
   dirs.add(ROOT);
+  // Resolve the in-memory workspace, including its link alias. runCommand uses a real directory.
+  failWith.clear();
+  const realpath = nodeFs.promises.realpath;
+  vi.spyOn(nodeFs.promises, "realpath").mockImplementation(async (input) => {
+    const p = String(input);
+    if (!p.startsWith("/ws/")) return realpath(input);
+    const code = failWith.get(p);
+    if (code) throw Object.assign(new Error(code), { code });
+    const real = p === LINK || p.startsWith(`${LINK}/`) ? REAL + p.slice(LINK.length) : p;
+    if (dirs.has(real) || disk.has(real)) return real;
+    throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+  });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -468,34 +482,13 @@ describe("shared apply_patch / write_file through the extension bridge", () => {
   );
 });
 
-// The same file named two ways must still be recognised as the dirty document. The adapter
-// canonicalises both sides with fs.realpath (nearest existing ancestor for a new file) and folds
-// case on darwin/win32. The in-memory disk is not on the real filesystem, so realpath is stubbed:
-// `links` maps a symlinked directory to its target, `missing` paths report ENOENT.
 describe("dirty-document check across different spellings of the same path", () => {
   const storage = () => new VSCodeWorkspaceStorage({ fsPath: SNAP } as never);
-  const REAL = `${ROOT}/real`;
-  const LINK = `${ROOT}/link`;
   const realPlatform = process.platform;
   const setPlatform = (value: NodeJS.Platform) =>
     Object.defineProperty(process, "platform", { value, configurable: true });
-  const enoent = (p: string) => Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
-  let failWith: Map<string, string>;
-
   beforeEach(() => {
-    failWith = new Map();
-    vi.spyOn(nodeFs.promises, "realpath").mockImplementation(((p: string) => {
-      const code = failWith.get(p);
-      if (code) return Promise.reject(Object.assign(new Error(code), { code }));
-      // Case-insensitive lookup only matters for the darwin/win32 cases; the canonical result keeps
-      // the spelling given, like Node's realpath on APFS (the adapter folds case itself).
-      const resolved = p === LINK || p.startsWith(`${LINK}/`) ? REAL + p.slice(LINK.length) : p;
-      const known = (q: string) =>
-        q === "/" || dirs.has(q) || disk.has(q) || [...dirs].some((d) => d.startsWith(`${q}/`));
-      return known(resolved) ? Promise.resolve(resolved) : Promise.reject(enoent(p));
-    }) as never);
     dirs.add(REAL);
-    dirs.add("/ws");
   });
   afterEach(() => setPlatform(realPlatform));
 
@@ -572,6 +565,9 @@ describe("dirty-document check across different spellings of the same path", () 
     openDoc(`${REAL}/other.ts`, true);
     failWith.set(`${LINK}/x.ts`, "EACCES");
     await expect(storage().writeFile(`${LINK}/x.ts`, "agent")).rejects.toThrow(
+      `Cannot verify workspace boundary for ${LINK}/x.ts (EACCES); refusing access.`,
+    );
+    await expect(assertNoUnsavedEditor(Uri.file(`${LINK}/x.ts`), [ROOT])).rejects.toThrow(
       /Cannot check whether link\/x\.ts has unsaved changes in the editor \(EACCES\); refusing to write\./,
     );
     expect(bytesOf(`${REAL}/x.ts`)).toBe("orig");
@@ -593,9 +589,12 @@ describe("dirty-document check across different spellings of the same path", () 
     expect(bytesOf(`${REAL}/x.ts`)).toBe("agent");
   });
 
-  it("no dirty documents: realpath is not consulted at all", async () => {
+  it("no dirty documents: only workspace authorization needs realpath", async () => {
     openDoc(`${REAL}/x.ts`, false);
-    await storage().writeFile(`${REAL}/x.ts`, "agent");
+    await assertNoUnsavedEditor(Uri.file(`${REAL}/x.ts`), [ROOT]);
     expect(nodeFs.promises.realpath).not.toHaveBeenCalled();
+    await storage().writeFile(`${REAL}/x.ts`, "agent");
+    expect(nodeFs.promises.realpath).toHaveBeenCalledWith(`${REAL}/x.ts`);
+    expect(nodeFs.promises.realpath).toHaveBeenCalledWith(ROOT);
   });
 });

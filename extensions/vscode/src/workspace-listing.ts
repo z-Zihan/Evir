@@ -1,6 +1,6 @@
 /**
  * Directory listing, stat and name search on `vscode.workspace.fs` for the VS Code storage adapter.
- * Callers authorize the path first; these functions do no authorization of their own.
+ * The caller authorizes the starting path. Check child links before reading metadata or descending.
  *
  * searchFileNames mirrors the Rust side: case-insensitive name match, depth ≤ 5, ≤ 200 results,
  * skips VCS/build dirs.
@@ -22,12 +22,17 @@ const SEARCH_SKIP = new Set([
   ".cache",
 ]);
 
-/** List `uri`; entry paths are joined onto `base` (the resolved directory path as given). */
-export async function listDirectory(uri: vscode.Uri, base: string): Promise<FileInfo[]> {
+type CanFollowLink = (target: string) => Promise<boolean>;
+
+export async function listDirectory(
+  uri: vscode.Uri,
+  canFollowLink: CanFollowLink,
+): Promise<FileInfo[]> {
   const entries = await vscode.workspace.fs.readDirectory(uri);
   const out: FileInfo[] = [];
   for (const [name, type] of entries) {
-    const full = path.join(base, name);
+    const full = path.join(uri.fsPath, name);
+    if (type & vscode.FileType.SymbolicLink && !(await canFollowLink(full))) continue;
     let size = 0;
     let modified: number | null = null;
     try {
@@ -40,7 +45,7 @@ export async function listDirectory(uri: vscode.Uri, base: string): Promise<File
     out.push({
       name,
       path: full,
-      is_dir: type === vscode.FileType.Directory || type === vscode.FileType.SymbolicLink,
+      is_dir: (type & vscode.FileType.Directory) !== 0,
       size,
       modified,
     });
@@ -76,7 +81,11 @@ export async function statFile(uri: vscode.Uri): Promise<FileStat> {
   }
 }
 
-export async function searchFileNames(root: string, pattern: string): Promise<string[]> {
+export async function searchFileNames(
+  root: string,
+  pattern: string,
+  canFollowLink: CanFollowLink,
+): Promise<string[]> {
   const needle = pattern.toLowerCase();
   const results: string[] = [];
   const walk = async (dir: string, depth: number): Promise<void> => {
@@ -91,6 +100,7 @@ export async function searchFileNames(root: string, pattern: string): Promise<st
       if (results.length >= SEARCH_MAX_RESULTS) return;
       if (SEARCH_SKIP.has(name)) continue;
       const full = path.join(dir, name);
+      if (type & vscode.FileType.SymbolicLink && !(await canFollowLink(full))) continue;
       if (name.toLowerCase().includes(needle)) results.push(full);
       if (type & vscode.FileType.Directory) await walk(full, depth + 1);
     }
