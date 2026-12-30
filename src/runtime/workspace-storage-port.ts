@@ -41,6 +41,41 @@ export interface GitStatusResult {
   branch: string | null;
 }
 
+export interface GitCommitEntry {
+  hash: string;
+  shortHash: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+export interface GitBranchesResult {
+  current: string | null;
+  branches: string[];
+}
+
+export interface GrepOptions {
+  isRegex?: boolean;
+  ignoreCase?: boolean;
+  include?: string;
+  maxResults?: number;
+  contextLines?: number;
+}
+
+export interface GrepMatch {
+  file: string;
+  lineNumber: number;
+  line: string;
+  before: string[];
+  after: string[];
+}
+
+export interface GlobEntry {
+  path: string;
+  relativePath: string;
+  modified: number | null;
+}
+
 export interface SnapshotResult {
   snapshot_id: string;
   file_path: string;
@@ -74,4 +109,25 @@ export interface WorkspaceStoragePort {
   gitWorktreeCreate(root: string, id: string): Promise<string>;
   gitWorktreeMerge(root: string, id: string): Promise<void>;
   gitWorktreeRemove(root: string, id: string): Promise<void>;
+  deleteFile?(filePath: string): Promise<void>;
+  moveFile?(from: string, to: string): Promise<void>;
+  grep?(
+    dirPath: string,
+    pattern: string,
+    options?: GrepOptions,
+    correlation?: unknown,
+  ): Promise<GrepMatch[]>;
+  glob?(
+    dirPath: string,
+    pattern: string,
+    maxResults?: number,
+    correlation?: unknown,
+  ): Promise<GlobEntry[]>;
+  gitLog?(dirPath: string, maxCount?: number, correlation?: unknown): Promise<GitCommitEntry[]>;
+  gitBranches?(dirPath: string, correlation?: unknown): Promise<GitBranchesResult>;
+  gitCheckout?(dirPath: string, branch: string, create?: boolean): Promise<void>;
+  gitStage?(dirPath: string, files: string[]): Promise<void>;
+  gitUnstage?(dirPath: string, files: string[]): Promise<void>;
+  gitCommit?(dirPath: string, message: string): Promise<string>;
+  gitDiscardFile?(dirPath: string, file: string): Promise<void>;
 }

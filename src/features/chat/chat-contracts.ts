@@ -58,6 +58,9 @@ export interface ChatState {
   currentConversationId: string | null;
   messages: MessageRecord[];
   mode: InteractionMode;
+  /** Per-conversation mode map so /plan or /goal in Thread A never leaks into Thread B. */
+  conversationModes: Record<string, InteractionMode>;
+  getConversationMode: (conversationId: string | null | undefined) => InteractionMode;
   isStreaming: boolean;
   activeStreamConversationId: string | null;
   activeStreamStartedAt: number | null;

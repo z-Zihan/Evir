@@ -50,13 +50,15 @@ export function useModelSwitch(context: ModelSwitchContext): {
         });
         return;
       }
-      await switchProvider(nextProvider.id);
+      // Keep per-thread model switching isolated: update THIS conversation's
+      // bound provider/model without hijacking the global default provider used
+      // by other threads.
       await useChatStore
         .getState()
         .updateConversationProvider(nextProvider.id, nextProvider.modelId);
       if (assessment.requiresModeDowngrade) useChatStore.getState().setMode("agent");
     },
-    [switchProvider, t],
+    [t],
   );
 
   const handleModelSwitch = useCallback(

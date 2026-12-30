@@ -30,6 +30,27 @@ export interface AgentRunContext {
   startedMode?: InteractionMode;
 }
 
+export interface SubagentRequest {
+  role: "explorer" | "worker";
+  description: string;
+  prompt: string;
+  isolation?: "worktree";
+  allowedTools?: string[];
+  maxIterations?: number;
+}
+
+export interface SubagentResult {
+  status: "completed" | "failed" | "cancelled" | "blocked";
+  summary: string;
+  artifacts?: string[];
+}
+
+export type SubagentRunnerPort = (
+  request: SubagentRequest,
+  runtime: EvirRuntime,
+  signal?: AbortSignal,
+) => Promise<SubagentResult>;
+
 export interface EvirRuntime {
   target: RuntimeTarget;
   capabilities: ReadonlySet<Capability>;
@@ -57,4 +78,8 @@ export interface EvirRuntime {
   workflowRegistry?: WorkflowRegistryPort;
   getMcpRuntime?: () => Promise<McpRuntimePort>;
   agentRun?: AgentRunContext;
+  /** Subagent recursion guard: 0 = top-level agent, 1+ = child subagent. */
+  agentDepth?: number;
+  /** Runtime-injected runner for on-demand subagent delegation. */
+  subagentRunner?: SubagentRunnerPort;
 }

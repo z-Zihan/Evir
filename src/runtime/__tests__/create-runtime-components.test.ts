@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_FILE_TOOLS } from "../../core/tools/builtin/local-file-tools";
+import { SEARCH_AND_GIT_TOOLS } from "../../core/tools/builtin/search-and-git-tools";
+import { WEB_FETCH_TOOLS } from "../../core/tools/builtin/web-fetch-tool";
+import { SUBAGENT_TOOLS } from "../../core/tools/builtin/subagent-tool";
 import { KNOWLEDGE_TOOLS } from "../../core/tools/builtin/knowledge-tools";
 import { BROWSER_TOOLS } from "../../core/tools/builtin/browser-tools";
 import { CANVAS_TOOLS } from "../../core/tools/builtin/canvas-tools";
@@ -23,7 +26,15 @@ describe("createRuntime component assembly", () => {
         .map(({ id }) => id)
         .sort(),
     ).toEqual(
-      [...LOCAL_FILE_TOOLS, ...CANVAS_TOOLS, ...BROWSER_TOOLS, ...KNOWLEDGE_TOOLS]
+      [
+        ...LOCAL_FILE_TOOLS,
+        ...SEARCH_AND_GIT_TOOLS,
+        ...WEB_FETCH_TOOLS,
+        ...SUBAGENT_TOOLS,
+        ...CANVAS_TOOLS,
+        ...BROWSER_TOOLS,
+        ...KNOWLEDGE_TOOLS,
+      ]
         .map(({ id }) => id)
         .sort(),
     );

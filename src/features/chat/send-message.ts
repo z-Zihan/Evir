@@ -81,6 +81,7 @@ export async function sendChatMessage(
       // follow-up instead of rejecting it — it sends when the run settles.
       if (slotFor(get(), existingConversationId)) {
         get().queueNextMessage(existingConversationId, text);
+        onAccepted?.();
         return true;
       }
       return false;
@@ -93,7 +94,14 @@ export async function sendChatMessage(
     newThreadSubmitLocked = true;
   }
   try {
-    const provider = useProviderStore.getState().getDefaultProvider();
+    const providerState = useProviderStore.getState();
+    const existingConversation = existingConversationId
+      ? get().conversations.find(({ id }) => id === existingConversationId)
+      : undefined;
+    const boundProvider = existingConversation?.providerId
+      ? providerState.providers.find(({ id }) => id === existingConversation.providerId)
+      : undefined;
+    const provider = boundProvider ?? providerState.getDefaultProvider();
     if (!provider) {
       set({ error: "chat.noProvider" });
       return false;
@@ -255,10 +263,13 @@ export async function sendChatMessageInner(
   const conversationRecord = get().conversations.find((c) => c.id === conversationId);
   const runMode = effectiveModeForModel(
     conversationRecord,
-    get().mode,
+    get().getConversationMode(conversationId),
     provider.modelCapabilities?.toolCalling === true,
   );
-  if (runMode === "agent" || runMode === "goal") {
+  // Codex/CC-style fast path: routine Agent turns execute directly in the
+  // AgentLoop (with on-demand spawn_subagent + parallel read-only tools).
+  // Explicit Goal mode runs the structured intake + DAG planner.
+  if (runMode === "goal") {
     try {
       preparation = await prepareTask({
         objective: text,

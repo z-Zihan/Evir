@@ -15,7 +15,7 @@ import { logger } from "../../core/logging/logger";
 import type { PermissionContext } from "../../core/security/permission-profiles";
 import { permissionContextForRunWithGrants } from "../projects/run-permission";
 import { logRunContext, runBindingForConversation } from "./run-context";
-import type { AgentRunContext, EvirRuntime } from "../../runtime/types";
+import type { AgentRunContext, EvirRuntime, SubagentRequest } from "../../runtime/types";
 import type { InteractionMode } from "../../core/providers/tool-registry";
 import type { StreamResult } from "./chat-stream";
 import { emitWorkspaceToolEvent } from "../workspace/workspace-events";
@@ -119,6 +119,115 @@ function summarizeToolOutput(output: string | undefined): string {
   return `${output.length} chars · ${lines} line${lines === 1 ? "" : "s"}`;
 }
 
+async function executeSingleCall(
+  rawCall: NonNullable<StreamResult["toolCalls"]>[number],
+  runtime: EvirRuntime,
+  allowedToolIds: ReadonlySet<string>,
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<{ call: CallWithRaw; timedResult: ToolResultRecord }> {
+  const args = parseArguments(rawCall.arguments);
+  const record: ToolCallRecord = {
+    id: rawCall.id,
+    toolName: rawCall.toolName,
+    arguments: args ?? {},
+  };
+  const call: CallWithRaw = { record, rawArguments: rawCall.arguments };
+  const startedAt = Date.now();
+  const trace = activeTraceFor(conversationId);
+  trace?.toolStarted(rawCall.id, rawCall.toolName);
+  logger.info("tool", "agent.tool-started", {
+    conversationId,
+    runId: runtime.agentRun?.id,
+    toolCallId: rawCall.id,
+    toolName: rawCall.toolName,
+  });
+  logger.debug("tool", "executor.loop-before", { toolName: rawCall.toolName });
+  const snapshotsBefore = runtime.agentRun ? runtime.agentRun.snapshots.length : 0;
+  const result = !allowedToolIds.has(rawCall.toolName)
+    ? {
+        success: false,
+        output: "Tool is not available in this execution scope",
+        error: "tool_not_allowed",
+      }
+    : args
+      ? await runtime.toolExecutor?.execute(
+          rawCall.toolName,
+          args,
+          runtime,
+          // Unattended harnesses (golden evals) opt in explicitly; the product never does.
+          runtime.autoApproveTools === true,
+          signal,
+          {
+            conversationId,
+            runId: runtime.agentRun?.id ?? null,
+            toolCallId: rawCall.id,
+          },
+        )
+      : {
+          success: false,
+          output: "Tool arguments must be a JSON object",
+          error: "invalid_arguments",
+        };
+  const completedAt = Date.now();
+  trace?.toolSettled(rawCall.id, {
+    success: Boolean(result?.success),
+    durationMs: completedAt - startedAt,
+    ...(result?.error ? { errorCategory: result.error } : {}),
+    // Metadata-only summaries (§25): argument/result shapes, never payloads.
+    inputSummary: summarizeToolArgs(record.arguments),
+    outputSummary: summarizeToolOutput(result?.output),
+  });
+  logger.debug("tool", "executor.loop-after", {
+    toolName: rawCall.toolName,
+    success: result?.success,
+    error: result?.error ?? null,
+    durationMs: completedAt - startedAt,
+  });
+  const timedResult: ToolResultRecord = {
+    toolCallId: rawCall.id,
+    toolName: rawCall.toolName,
+    ...(result ?? { success: false, output: "Tool executor unavailable", error: "unavailable" }),
+    startedAt,
+    completedAt,
+    durationMs: completedAt - startedAt,
+  };
+  // Real-time workspace panels (Changes/Files/Outputs) subscribe to this
+  // in-process bus; a listener crash must never affect the loop itself.
+  emitWorkspaceToolEvent({
+    conversationId,
+    runId: runtime.agentRun?.id ?? null,
+    toolCall: record,
+    result: timedResult,
+    newSnapshots: runtime.agentRun ? runtime.agentRun.snapshots.slice(snapshotsBefore) : [],
+  });
+  logger.info("tool", "agent.tool-completed", {
+    conversationId,
+    runId: runtime.agentRun?.id,
+    toolCallId: rawCall.id,
+    toolName: rawCall.toolName,
+    success: timedResult.success,
+    durationMs: timedResult.durationMs,
+    error: timedResult.error ?? null,
+  });
+  return { call, timedResult };
+}
+
+function canParallelizeReadOnlyCalls(
+  rawCalls: readonly NonNullable<StreamResult["toolCalls"]>[number][],
+  runtime: EvirRuntime,
+  allowedToolIds: ReadonlySet<string>,
+): boolean {
+  if (rawCalls.length < 2) return false;
+  return rawCalls.every((rawCall) => {
+    if (!allowedToolIds.has(rawCall.toolName)) return false;
+    const def =
+      runtime.toolRegistry?.get(rawCall.toolName) ??
+      runtime.toolRegistry?.list().find((item) => item.name === rawCall.toolName);
+    return def !== undefined && (def.riskLevel === "L0" || def.riskLevel === "L1");
+  });
+}
+
 async function executeCalls(
   stream: StreamResult,
   runtime: EvirRuntime,
@@ -126,94 +235,30 @@ async function executeCalls(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<{ calls: CallWithRaw[]; results: ToolResultRecord[] }> {
+  const rawCalls = stream.toolCalls ?? [];
+  if (canParallelizeReadOnlyCalls(rawCalls, runtime, allowedToolIds)) {
+    const settled = await Promise.all(
+      rawCalls.map((rawCall) =>
+        executeSingleCall(rawCall, runtime, allowedToolIds, conversationId, signal),
+      ),
+    );
+    return {
+      calls: settled.map((item) => item.call),
+      results: settled.map((item) => item.timedResult),
+    };
+  }
   const calls: CallWithRaw[] = [];
   const results: ToolResultRecord[] = [];
-  for (const rawCall of stream.toolCalls ?? []) {
-    const args = parseArguments(rawCall.arguments);
-    const record: ToolCallRecord = {
-      id: rawCall.id,
-      toolName: rawCall.toolName,
-      arguments: args ?? {},
-    };
-    calls.push({ record, rawArguments: rawCall.arguments });
-    const startedAt = Date.now();
-    const trace = activeTraceFor(conversationId);
-    trace?.toolStarted(rawCall.id, rawCall.toolName);
-    logger.info("tool", "agent.tool-started", {
+  for (const rawCall of rawCalls) {
+    const { call, timedResult } = await executeSingleCall(
+      rawCall,
+      runtime,
+      allowedToolIds,
       conversationId,
-      runId: runtime.agentRun?.id,
-      toolCallId: rawCall.id,
-      toolName: rawCall.toolName,
-    });
-    logger.debug("tool", "executor.loop-before", { toolName: rawCall.toolName });
-    const snapshotsBefore = runtime.agentRun ? runtime.agentRun.snapshots.length : 0;
-    const result = !allowedToolIds.has(rawCall.toolName)
-      ? {
-          success: false,
-          output: "Tool is not available in this execution scope",
-          error: "tool_not_allowed",
-        }
-      : args
-        ? await runtime.toolExecutor?.execute(
-            rawCall.toolName,
-            args,
-            runtime,
-            // Unattended harnesses (golden evals) opt in explicitly; the product never does.
-            runtime.autoApproveTools === true,
-            signal,
-            {
-              conversationId,
-              runId: runtime.agentRun?.id ?? null,
-              toolCallId: rawCall.id,
-            },
-          )
-        : {
-            success: false,
-            output: "Tool arguments must be a JSON object",
-            error: "invalid_arguments",
-          };
-    const completedAt = Date.now();
-    trace?.toolSettled(rawCall.id, {
-      success: Boolean(result?.success),
-      durationMs: completedAt - startedAt,
-      ...(result?.error ? { errorCategory: result.error } : {}),
-      // Metadata-only summaries (§25): argument/result shapes, never payloads.
-      inputSummary: summarizeToolArgs(record.arguments),
-      outputSummary: summarizeToolOutput(result?.output),
-    });
-    logger.debug("tool", "executor.loop-after", {
-      toolName: rawCall.toolName,
-      success: result?.success,
-      error: result?.error ?? null,
-      durationMs: completedAt - startedAt,
-    });
-    const timedResult: ToolResultRecord = {
-      toolCallId: rawCall.id,
-      toolName: rawCall.toolName,
-      ...(result ?? { success: false, output: "Tool executor unavailable", error: "unavailable" }),
-      startedAt,
-      completedAt,
-      durationMs: completedAt - startedAt,
-    };
+      signal,
+    );
+    calls.push(call);
     results.push(timedResult);
-    // Real-time workspace panels (Changes/Files/Outputs) subscribe to this
-    // in-process bus; a listener crash must never affect the loop itself.
-    emitWorkspaceToolEvent({
-      conversationId,
-      runId: runtime.agentRun?.id ?? null,
-      toolCall: record,
-      result: timedResult,
-      newSnapshots: runtime.agentRun ? runtime.agentRun.snapshots.slice(snapshotsBefore) : [],
-    });
-    logger.info("tool", "agent.tool-completed", {
-      conversationId,
-      runId: runtime.agentRun?.id,
-      toolCallId: rawCall.id,
-      toolName: rawCall.toolName,
-      success: timedResult.success,
-      durationMs: timedResult.durationMs,
-      error: timedResult.error ?? null,
-    });
   }
   return { calls, results };
 }
@@ -308,7 +353,19 @@ async function runAgentLoopBound(
     startedMode: options.mode ?? "agent",
   };
   activeTraceFor(options.conversationId)?.attachRun(agentRun.id);
-  const runtime = { ...options.runtime, mode, agentRun, permissionContext };
+  const currentDepth = options.runtime.agentDepth ?? 0;
+  const subagentRunner =
+    currentDepth === 0 && mode === "agent" && options.runtime.toolRegistry?.get("spawn_subagent")
+      ? createInlineSubagentRunner(options, agentRun)
+      : options.runtime.subagentRunner;
+  const runtime = {
+    ...options.runtime,
+    mode,
+    agentRun,
+    permissionContext,
+    agentDepth: currentDepth,
+    ...(subagentRunner ? { subagentRunner } : {}),
+  };
   const harness = runtime.harnessMiddlewareRegistry;
   if (harness) {
     await harness.dispatch({
@@ -411,6 +468,116 @@ async function runAgentLoopBound(
     turns.push(turn);
   }
   return finish({ turns, maxIterationsReached: true, messages, agentRun }, "failed");
+}
+
+function createInlineSubagentRunner(parentOptions: AgentLoopOptions, parentRun: AgentRunContext) {
+  return async (request: SubagentRequest, parentRuntime: EvirRuntime, signal?: AbortSignal) => {
+    const childMode = request.role === "explorer" ? "plan" : "agent";
+    const parentTools = parentRuntime.toolRegistry?.list() ?? [];
+    const filteredTools =
+      childMode === "plan"
+        ? parentTools.filter(({ riskLevel }) => riskLevel === "L0" || riskLevel === "L1")
+        : parentTools.filter(({ id }) => id !== "spawn_subagent");
+    const childRegistry = (() => {
+      const existing = parentRuntime.toolRegistry;
+      if (!existing) return undefined;
+      // Reuse the parent's full registry when possible; child mode & allowlist enforce boundaries.
+      return existing;
+    })();
+    void filteredTools;
+
+    const baseRoot = parentRuntime.getWorkspaceRoot?.() ?? null;
+    const canWorktree =
+      childMode === "agent" &&
+      request.isolation === "worktree" &&
+      Boolean(baseRoot) &&
+      typeof parentRuntime.storage?.gitWorktreeCreate === "function";
+    const worktreeId = `sub-${crypto.randomUUID().slice(0, 12)}`;
+    let worktreePath: string | null = null;
+    if (canWorktree && baseRoot && parentRuntime.storage?.gitWorktreeCreate) {
+      try {
+        worktreePath = await parentRuntime.storage.gitWorktreeCreate(baseRoot, worktreeId);
+      } catch (error) {
+        return {
+          status: "failed" as const,
+          summary: `Worktree isolation failed: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+    }
+
+    const { subagentRunner: _unusedRunner, ...parentWithoutSubagent } = parentRuntime;
+    void _unusedRunner;
+    const scopedStorage = worktreePath
+      ? parentRuntime.storage?.withScope?.({
+          root: worktreePath,
+          permissionContext: parentRuntime.permissionContext ?? null,
+          commandScopeId: `${parentOptions.conversationId}:${parentRun.id}:${worktreeId}`,
+        })
+      : parentRuntime.storage;
+    const childRuntime: EvirRuntime = {
+      ...parentWithoutSubagent,
+      mode: childMode,
+      agentDepth: (parentRuntime.agentDepth ?? 0) + 1,
+      ...(childRegistry ? { toolRegistry: childRegistry } : {}),
+      ...(scopedStorage ? { storage: scopedStorage } : {}),
+    };
+
+    const childResult = await runAgentLoop({
+      provider: parentOptions.provider,
+      conversationId: parentOptions.conversationId,
+      messages: [
+        ...parentOptions.messages.filter(({ role }) => role === "system"),
+        {
+          role: "system",
+          content:
+            request.role === "explorer"
+              ? "You are a read-only explorer subagent. Investigate accurately and return a concise, evidence-backed summary with exact file paths and line numbers."
+              : "You are a focused worker subagent. Complete ONLY the delegated task cleanly, verify your changes, and return a concise summary of modified files and verification outcomes.",
+        },
+        { role: "user", content: request.prompt },
+      ],
+      runtime: childRuntime,
+      onDelta: () => undefined,
+      ...(signal ? { signal } : {}),
+      maxIterations: request.maxIterations ?? 8,
+    });
+
+    const lastTurn = childResult.turns.at(-1);
+    const summary =
+      lastTurn?.stream.content?.trim() ||
+      lastTurn?.stream.errorMessage ||
+      "Subagent completed with no text output.";
+    if (worktreePath && baseRoot && parentRuntime.storage) {
+      const hasPendingApproval = Boolean(lastTurn?.pendingApproval);
+      if (!hasPendingApproval && !lastTurn?.stream.errorMessage && summary.length > 0) {
+        try {
+          await parentRuntime.storage.gitWorktreeMerge(baseRoot, worktreeId);
+        } catch (error) {
+          await parentRuntime.storage
+            .gitWorktreeRemove(baseRoot, worktreeId)
+            .catch(() => undefined);
+          return {
+            status: "failed" as const,
+            summary: `Subagent worktree merge conflict: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        } finally {
+          await parentRuntime.storage
+            .gitWorktreeRemove(baseRoot, worktreeId)
+            .catch(() => undefined);
+        }
+      } else if (!hasPendingApproval) {
+        await parentRuntime.storage.gitWorktreeRemove(baseRoot, worktreeId).catch(() => undefined);
+      }
+    }
+    const status = lastTurn?.pendingApproval
+      ? ("blocked" as const)
+      : lastTurn?.stream.status === "stopped"
+        ? ("cancelled" as const)
+        : lastTurn?.stream.status === "error"
+          ? ("failed" as const)
+          : ("completed" as const);
+    return { status, summary };
+  };
 }
 
 export async function continueAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {

@@ -90,9 +90,32 @@ function pathBlocked(): ToolResult {
 }
 
 const pathArgsSchema = z.object({ path: z.string().min(1) }).strict();
+const readFileArgsSchema = pathArgsSchema
+  .extend({
+    offset: z.number().int().min(1).optional(),
+    limit: z.number().int().min(1).max(2_000).optional(),
+  })
+  .strict();
 const writeArgsSchema = pathArgsSchema.extend({ content: z.string() }).strict();
-const patchArgsSchema = pathArgsSchema
-  .extend({ old_content: z.string(), new_content: z.string() })
+const patchArgsSchema = z
+  .object({
+    path: z.string().min(1),
+    old_content: z.string().optional(),
+    new_content: z.string().optional(),
+    replace_all: z.boolean().optional(),
+    hunks: z
+      .array(
+        z
+          .object({
+            old_content: z.string(),
+            new_content: z.string(),
+            replace_all: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
+  })
   .strict();
 const searchArgsSchema = z.object({ path: z.string().min(1), pattern: z.string().min(1) }).strict();
 const commandArgsSchema = z
@@ -222,7 +245,7 @@ async function readFile(
   call?: ToolCallContext,
 ): Promise<ToolResult> {
   if (!runtime.storage) return unavailable();
-  const parsed = pathArgsSchema.safeParse(args);
+  const parsed = readFileArgsSchema.safeParse(args);
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
   if (!safePath) return pathBlocked();
@@ -233,6 +256,22 @@ async function readFile(
     });
     const hash = await contentHash(content);
     rememberFileRead(safePath, content, hash, runtime);
+    if (parsed.data.offset !== undefined || parsed.data.limit !== undefined) {
+      const allLines = content.split("\n");
+      const totalLines = allLines.length;
+      const startLine = Math.min(parsed.data.offset ?? 1, Math.max(1, totalLines));
+      const lineLimit = parsed.data.limit ?? 200;
+      const slice = allLines.slice(startLine - 1, startLine - 1 + lineLimit);
+      const endLine = startLine + slice.length - 1;
+      const numbered = slice
+        .map((line, index) => `${String(startLine + index).padStart(5, " ")}\t${line}`)
+        .join("\n");
+      const trailer =
+        endLine < totalLines
+          ? `\n\n[evir:file lines=${startLine}-${endLine}/${totalLines} sha256=${hash} — pass offset=${endLine + 1} to read more]`
+          : `\n\n[evir:file lines=${startLine}-${endLine}/${totalLines} sha256=${hash}]`;
+      return { success: true, output: `${numbered}${trailer}` };
+    }
     const output = content.length > 10_000 ? `${content.slice(0, 10_000)}\n... truncated` : content;
     return { success: true, output: `${output}\n\n[evir:file sha256=${hash}]` };
   } catch (error) {
@@ -305,14 +344,54 @@ async function applyPatch(
   if (!parsed.success) return toolError(new Error(parsed.error.issues[0]?.message));
   const safePath = validateWorkspacePath(parsed.data.path, runtime);
   if (!safePath) return pathBlocked();
+  const hunks = parsed.data.hunks
+    ? parsed.data.hunks
+    : parsed.data.old_content !== undefined && parsed.data.new_content !== undefined
+      ? [
+          {
+            old_content: parsed.data.old_content,
+            new_content: parsed.data.new_content,
+            replace_all: parsed.data.replace_all,
+          },
+        ]
+      : [];
+  if (hunks.length === 0) {
+    return toolError(
+      new Error(
+        "Invalid arguments: apply_patch requires old_content/new_content or non-empty hunks",
+      ),
+    );
+  }
+  const isSingleSimpleHunk =
+    hunks.length === 1 && !hunks[0]!.replace_all && parsed.data.hunks === undefined;
   try {
     const snapshotError = await snapshotBeforeMutation(safePath, runtime);
     if (snapshotError) return snapshotError;
-    await runtime.storage.applyPatch(safePath, parsed.data.old_content, parsed.data.new_content);
+    if (isSingleSimpleHunk) {
+      await runtime.storage.applyPatch(safePath, hunks[0]!.old_content, hunks[0]!.new_content);
+    } else {
+      let content = await runtime.storage.readFile(safePath);
+      for (const [index, hunk] of hunks.entries()) {
+        if (!content.includes(hunk.old_content)) {
+          return toolError(
+            new Error(`old_content not found in file for hunk ${index + 1} — patch aborted`),
+          );
+        }
+        content = hunk.replace_all
+          ? content.split(hunk.old_content).join(hunk.new_content)
+          : content.replace(hunk.old_content, hunk.new_content);
+      }
+      await runtime.storage.writeFile(safePath, content);
+    }
     const sealError = await sealMutationSnapshot(safePath, runtime);
     if (sealError) return sealError;
     markFileReferenceStale(safePath, runtime);
-    return { success: true, output: `patched ${safePath}` };
+    return {
+      success: true,
+      output: isSingleSimpleHunk
+        ? `patched ${safePath}`
+        : `patched ${safePath} (${hunks.length} hunk${hunks.length === 1 ? "" : "s"})`,
+    };
   } catch (error) {
     return toolError(error);
   }
@@ -592,11 +671,30 @@ export const LOCAL_FILE_TOOLS: readonly ToolDefinition[] = [
   {
     id: "read_file",
     name: "read_file",
-    description: "Read text from a path inside the selected workspace.",
+    description:
+      "Read text from a file inside the selected workspace. For files longer than ~250 lines, pass offset (1-based line number) and limit to paginate with line numbers.",
     source: "evir-local",
     riskLevel: "L1",
     requiredCapability: "filesystem",
-    schema: pathJsonSchema,
+    schema: {
+      type: "object",
+      properties: {
+        ...pathJsonSchema.properties,
+        offset: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional 1-based starting line number for paginated reading",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 2000,
+          description: "Optional maximum lines to return when paginating (default 200)",
+        },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
     execute: readFile,
   },
   {
@@ -630,7 +728,7 @@ export const LOCAL_FILE_TOOLS: readonly ToolDefinition[] = [
     id: "apply_patch",
     name: "apply_patch",
     description:
-      "Apply a search-and-replace patch to a file. Replaces first occurrence of old_content with new_content.",
+      "Apply one or more search-and-replace hunks to a file inside the selected workspace. Supports multi-hunk atomic updates and replace_all.",
     source: "evir-local",
     riskLevel: "L3",
     requiredCapability: "filesystem",
@@ -641,10 +739,28 @@ export const LOCAL_FILE_TOOLS: readonly ToolDefinition[] = [
           type: "string",
           description: "Path inside the selected workspace; relative paths are supported",
         },
-        old_content: { type: "string", description: "Exact text to find in the file" },
-        new_content: { type: "string", description: "Text to replace it with" },
+        old_content: { type: "string", description: "Exact text to find (single-hunk form)" },
+        new_content: { type: "string", description: "Replacement text (single-hunk form)" },
+        replace_all: {
+          type: "boolean",
+          description: "Replace every occurrence instead of only the first",
+        },
+        hunks: {
+          type: "array",
+          description: "Ordered list of search/replace hunks to apply atomically to one file",
+          items: {
+            type: "object",
+            properties: {
+              old_content: { type: "string" },
+              new_content: { type: "string" },
+              replace_all: { type: "boolean" },
+            },
+            required: ["old_content", "new_content"],
+            additionalProperties: false,
+          },
+        },
       },
-      required: ["path", "old_content", "new_content"],
+      required: ["path"],
       additionalProperties: false,
     },
     execute: applyPatch,

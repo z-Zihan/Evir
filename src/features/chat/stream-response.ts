@@ -57,7 +57,12 @@ export async function streamResponse(
   runtime: EvirRuntime,
   explicitlySelectedSkillIds: ReadonlySet<string> = new Set<string>(),
 ): Promise<void> {
-  const provider = useProviderStore.getState().getDefaultProvider();
+  const providerState = useProviderStore.getState();
+  const conversation = get().conversations.find(({ id }) => id === conversationId);
+  const boundProvider = conversation?.providerId
+    ? providerState.providers.find(({ id }) => id === conversation.providerId)
+    : undefined;
+  const provider = boundProvider ?? providerState.getDefaultProvider();
   if (!provider) return set({ error: "chat.noProvider" });
   const readinessError = providerReadinessError(provider);
   if (readinessError) return set({ error: readinessError });

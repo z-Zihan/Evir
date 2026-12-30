@@ -16,6 +16,7 @@ import type { EvirRuntime } from "../../runtime/types";
 import { useOrchestrationStore } from "./orchestration-store";
 import type { TaskIntakeAnalyzerPort } from "../../core/orchestration/task-intake";
 import { cancelOrchestration, pauseOrchestration } from "./run-orchestrated-agent";
+import { runBindingForConversation } from "../chat/run-context";
 import { logger } from "../../core/logging/logger";
 
 function targetSnapshot(conversationId?: string | null) {
@@ -114,11 +115,13 @@ export async function prepareTask(input: {
     cancelledPreparations.delete(input.conversationId);
     const repository = new OrchestrationRepository(input.runtime.structuredStorage!);
     const start = createRunEvent("run.started", runId, input.conversationId, "Task intake started");
+    const binding = await runBindingForConversation(input.conversationId).catch(() => null);
+    const workspacePath = binding?.root ?? input.runtime.getWorkspaceRoot?.() ?? null;
     const brief = await new TaskIntakeService(input.analyzer).createBrief({
       runId,
       conversationId: input.conversationId,
       objective: input.objective,
-      workspacePath: input.runtime.getWorkspaceRoot?.() ?? null,
+      workspacePath,
     });
     const briefWithDoneWhen =
       input.doneWhen && input.doneWhen.length > 0 ? { ...brief, doneWhen: input.doneWhen } : brief;

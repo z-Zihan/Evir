@@ -119,7 +119,10 @@ export function ChatComposer({
       void useChatStore
         .getState()
         .sendMessage(queuedInput)
-        .then(() => useChatStore.getState().clearQueuedMessage(currentConversationId ?? ""))
+        .then((sent) => {
+          if (sent) useChatStore.getState().clearQueuedMessage(currentConversationId ?? "");
+          else drainedRef.current = null;
+        })
         .catch(() => {
           drainedRef.current = null;
         });

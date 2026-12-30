@@ -24,7 +24,9 @@
 
 mod entities;
 mod filesystem;
+mod fs_search;
 mod git;
+mod git_ops;
 mod infra;
 mod plugin_cmds;
 mod processes;
@@ -86,17 +88,24 @@ pub(crate) use secrets::{
 // Functions plus the hidden `#[tauri::command]` helper macros, so
 // `generate_handler!` keeps resolving them under `commands::*`.
 pub(crate) use filesystem::{
-    __cmd__fs_apply_patch, __cmd__fs_create_directory, __cmd__fs_file_info, __cmd__fs_file_stat,
-    __cmd__fs_list_dir, __cmd__fs_read_file, __cmd__fs_read_file_base64, __cmd__fs_real_path,
-    __cmd__fs_reveal_in_file_manager, __cmd__fs_search_files, __cmd__fs_write_file,
-    __tauri_command_name_fs_apply_patch, __tauri_command_name_fs_create_directory,
+    __cmd__fs_apply_patch, __cmd__fs_create_directory, __cmd__fs_delete_file, __cmd__fs_file_info,
+    __cmd__fs_file_stat, __cmd__fs_list_dir, __cmd__fs_move_file, __cmd__fs_read_file,
+    __cmd__fs_read_file_base64, __cmd__fs_real_path, __cmd__fs_reveal_in_file_manager,
+    __cmd__fs_search_files, __cmd__fs_write_file, __tauri_command_name_fs_apply_patch,
+    __tauri_command_name_fs_create_directory, __tauri_command_name_fs_delete_file,
     __tauri_command_name_fs_file_info, __tauri_command_name_fs_file_stat,
-    __tauri_command_name_fs_list_dir, __tauri_command_name_fs_read_file,
-    __tauri_command_name_fs_read_file_base64, __tauri_command_name_fs_real_path,
-    __tauri_command_name_fs_reveal_in_file_manager, __tauri_command_name_fs_search_files,
-    __tauri_command_name_fs_write_file, fs_apply_patch, fs_create_directory, fs_file_info,
-    fs_file_stat, fs_list_dir, fs_read_file, fs_read_file_base64, fs_real_path,
-    fs_reveal_in_file_manager, fs_search_files, fs_write_file,
+    __tauri_command_name_fs_list_dir, __tauri_command_name_fs_move_file,
+    __tauri_command_name_fs_read_file, __tauri_command_name_fs_read_file_base64,
+    __tauri_command_name_fs_real_path, __tauri_command_name_fs_reveal_in_file_manager,
+    __tauri_command_name_fs_search_files, __tauri_command_name_fs_write_file, fs_apply_patch,
+    fs_create_directory, fs_delete_file, fs_file_info, fs_file_stat, fs_list_dir, fs_move_file,
+    fs_read_file, fs_read_file_base64, fs_real_path, fs_reveal_in_file_manager, fs_search_files,
+    fs_write_file,
+};
+
+pub(crate) use fs_search::{
+    __cmd__fs_glob, __cmd__fs_grep, __tauri_command_name_fs_glob, __tauri_command_name_fs_grep,
+    fs_glob, fs_grep,
 };
 
 // Child processes.
@@ -116,6 +125,15 @@ pub(crate) use git::{
     __tauri_command_name_git_worktree_create, __tauri_command_name_git_worktree_merge,
     __tauri_command_name_git_worktree_remove, git_diff, git_status, git_worktree_create,
     git_worktree_merge, git_worktree_remove,
+};
+
+pub(crate) use git_ops::{
+    __cmd__git_branches, __cmd__git_checkout, __cmd__git_commit, __cmd__git_discard_file,
+    __cmd__git_log, __cmd__git_stage, __cmd__git_unstage, __tauri_command_name_git_branches,
+    __tauri_command_name_git_checkout, __tauri_command_name_git_commit,
+    __tauri_command_name_git_discard_file, __tauri_command_name_git_log,
+    __tauri_command_name_git_stage, __tauri_command_name_git_unstage, git_branches, git_checkout,
+    git_commit, git_discard_file, git_log, git_stage, git_unstage,
 };
 
 // Snapshots.

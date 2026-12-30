@@ -6,6 +6,14 @@ import type { PendingToolApproval } from "./chat-contracts";
 type ChatStoreSet = StoreApi<ChatState>["setState"];
 type ChatStoreGet = StoreApi<ChatState>["getState"];
 
+let queueDrainCallback: ((conversationId: string, text: string) => void) | null = null;
+
+export function setStreamQueueDrainer(
+  callback: ((conversationId: string, text: string) => void) | null,
+): void {
+  queueDrainCallback = callback;
+}
+
 export function slotFor(
   state: Pick<ChatState, "streamSlots">,
   conversationId: string | null | undefined,
@@ -176,6 +184,14 @@ export function finishConversationStream(
     mirrorCurrentStreamState(set, get);
   }
   logger.info("stream", "chat.stream-completed", { conversationId, durationMs });
+  const queued = get().queuedInputs?.[conversationId];
+  const drainer = queueDrainCallback;
+  if (queued && drainer && !slotFor(get(), conversationId)) {
+    get().clearQueuedMessage(conversationId);
+    queueMicrotask(() => {
+      drainer(conversationId, queued);
+    });
+  }
 }
 
 /** True when no newer run owns the conversation (stopped tails still land). */

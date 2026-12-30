@@ -2,6 +2,9 @@ import { z } from "zod";
 import type { ComponentDefinition } from "../../core/components/types";
 import type { Capability } from "../types";
 import { LOCAL_FILE_TOOLS } from "../../core/tools/builtin/local-file-tools";
+import { SEARCH_AND_GIT_TOOLS } from "../../core/tools/builtin/search-and-git-tools";
+import { WEB_FETCH_TOOLS } from "../../core/tools/builtin/web-fetch-tool";
+import { SUBAGENT_TOOLS } from "../../core/tools/builtin/subagent-tool";
 import { browserToolsForProvider } from "../../core/tools/builtin/browser-tools";
 import { CANVAS_TOOLS } from "../../core/tools/builtin/canvas-tools";
 import { KNOWLEDGE_TOOLS } from "../../core/tools/builtin/knowledge-tools";
@@ -38,9 +41,13 @@ function createBrowserToolComponent() {
 }
 
 function createToolComponent(capability: "filesystem" | "terminal" | "git") {
+  const extraForFilesystem =
+    capability === "filesystem" ? [...CANVAS_TOOLS, ...SUBAGENT_TOOLS] : [];
   const tools = [
     ...LOCAL_FILE_TOOLS.filter((tool) => tool.requiredCapability === capability),
-    ...(capability === "filesystem" ? CANVAS_TOOLS : []),
+    ...SEARCH_AND_GIT_TOOLS.filter((tool) => tool.requiredCapability === capability),
+    ...extraForFilesystem,
+    ...(capability === "terminal" ? WEB_FETCH_TOOLS : []),
   ];
   const definition: ComponentDefinition<null> = {
     manifest: {

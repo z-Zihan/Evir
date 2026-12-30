@@ -21,6 +21,7 @@ import {
   endPreparation,
   hasActiveStream,
   mirrorCurrentStreamState,
+  setStreamQueueDrainer,
   slotFor,
 } from "./stream-ownership";
 import {
@@ -49,6 +50,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
   currentConversationId: null,
   messages: [],
   mode: "agent",
+  conversationModes: {},
+  getConversationMode: (conversationId) => {
+    const state = get();
+    if (conversationId && state.conversationModes?.[conversationId]) {
+      return state.conversationModes[conversationId];
+    }
+    return state.mode;
+  },
   isStreaming: false,
   activeStreamConversationId: null,
   activeStreamStartedAt: null,
@@ -120,7 +129,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   clearSelectedSkills: () => set({ selectedSkillIds: new Set<string>() }),
   setMode: (mode) =>
     set((state) => {
-      if (mode !== "ask") return { mode };
+      const targetId = state.currentConversationId;
+      const conversationModes =
+        targetId !== null
+          ? { ...state.conversationModes, [targetId]: mode }
+          : state.conversationModes;
+      if (mode !== "ask") return { mode, conversationModes };
       const compatibleIds = new Set(
         useSkillStore
           .getState()
@@ -129,6 +143,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       );
       return {
         mode,
+        conversationModes,
         selectedSkillIds: new Set(
           [...state.selectedSkillIds].filter((skillId) => compatibleIds.has(skillId)),
         ),
@@ -341,6 +356,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return newId;
   },
 }));
+
+// Runtime-owned follow-up queue draining: works even when the user switched
+// away to another thread before the background run finished.
+setStreamQueueDrainer((conversationId, text) => {
+  const state = useChatStore.getState();
+  const previousId = state.currentConversationId;
+  const previousMessages = state.messages;
+  if (previousId === conversationId) {
+    void state.sendMessage(text);
+    return;
+  }
+  // Temporarily target the completed conversation so sendChatMessage submits
+  // into the right thread without forcing the UI to stay parked on it if we
+  // restore selection cleanly, or hydrate its history first.
+  void (async () => {
+    await useChatStore.getState().selectConversation(conversationId);
+    await useChatStore.getState().sendMessage(text);
+    if (previousId && previousId !== conversationId) {
+      useChatStore.setState({
+        currentConversationId: previousId,
+        messages: previousMessages,
+      });
+    }
+  })();
+});
 
 // Projects never import this store (cycle-free direction chat → projects);
 // they announce removals via project-events and the chat side detaches here.

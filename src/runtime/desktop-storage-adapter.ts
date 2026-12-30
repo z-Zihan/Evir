@@ -3,6 +3,13 @@ import { getActivePermissionContext, getActiveWorkspaceRoot } from "../core/work
 import { logger } from "../core/logging/logger";
 import { isInsideRoots, type PermissionContext } from "../core/security/permission-profiles";
 import type { EntityName, StorageMutation, StoragePort } from "../core/storage/storage-port";
+import type {
+  GitBranchesResult,
+  GitCommitEntry,
+  GlobEntry,
+  GrepMatch,
+  GrepOptions,
+} from "./workspace-storage-port";
 import { ipcRetryStore } from "./ipc-retry-store";
 
 export interface DesktopStorageScope {
@@ -13,6 +20,27 @@ export interface DesktopStorageScope {
 
 export interface DesktopStorageAdapter {
   withScope?(scope: DesktopStorageScope): DesktopStorageAdapter;
+  deleteFile?(path: string): Promise<void>;
+  moveFile?(from: string, to: string): Promise<void>;
+  grep?(
+    path: string,
+    pattern: string,
+    options?: GrepOptions,
+    corr?: IpcCorrelation,
+  ): Promise<GrepMatch[]>;
+  glob?(
+    path: string,
+    pattern: string,
+    maxResults?: number,
+    corr?: IpcCorrelation,
+  ): Promise<GlobEntry[]>;
+  gitLog?(path: string, maxCount?: number, corr?: IpcCorrelation): Promise<GitCommitEntry[]>;
+  gitBranches?(path: string, corr?: IpcCorrelation): Promise<GitBranchesResult>;
+  gitCheckout?(path: string, branch: string, create?: boolean): Promise<void>;
+  gitStage?(path: string, files: string[]): Promise<void>;
+  gitUnstage?(path: string, files: string[]): Promise<void>;
+  gitCommit?(path: string, message: string): Promise<string>;
+  gitDiscardFile?(path: string, file: string): Promise<void>;
   query(sql: string, params: unknown[]): Promise<Record<string, unknown>[]>;
   update(sql: string, params: unknown[]): Promise<number>;
   keychainSet(key: string, value: string): Promise<void>;
@@ -362,6 +390,74 @@ function createDesktopStorage(scope?: DesktopStorageScope): DesktopStorageAdapte
     gitWorktreeCreate: (root, id) => invoke("git_worktree_create", { root, id }),
     gitWorktreeMerge: (root, id) => invoke("git_worktree_merge", { root, id }),
     gitWorktreeRemove: (root, id) => invoke("git_worktree_remove", { root, id }),
+    deleteFile: (path) =>
+      invoke("fs_delete_file", { path, workspaceRoot: rootForPath(path, scope) }),
+    moveFile: (from, to) =>
+      invoke("fs_move_file", {
+        from,
+        to,
+        workspaceRoot: rootForPath(to, scope) || rootForPath(from, scope),
+      }),
+    grep: (path, pattern, options, corr) =>
+      invokeReadWithRetry(
+        "fs_grep",
+        () =>
+          invoke<GrepMatch[]>("fs_grep", {
+            path,
+            pattern,
+            workspaceRoot: rootForPath(path, scope),
+            options: options ?? null,
+          }),
+        corr,
+      ),
+    glob: (path, pattern, maxResults, corr) =>
+      invokeReadWithRetry(
+        "fs_glob",
+        () =>
+          invoke<GlobEntry[]>("fs_glob", {
+            path,
+            pattern,
+            workspaceRoot: rootForPath(path, scope),
+            maxResults: maxResults ?? null,
+          }),
+        corr,
+      ),
+    gitLog: (path, maxCount, corr) =>
+      invokeReadWithRetry(
+        "git_log",
+        () =>
+          invoke<GitCommitEntry[]>("git_log", {
+            path,
+            workspaceRoot: rootForPath(path, scope),
+            maxCount: maxCount ?? null,
+          }),
+        corr,
+      ),
+    gitBranches: (path, corr) =>
+      invokeReadWithRetry(
+        "git_branches",
+        () =>
+          invoke<GitBranchesResult>("git_branches", {
+            path,
+            workspaceRoot: rootForPath(path, scope),
+          }),
+        corr,
+      ),
+    gitCheckout: (path, branch, create) =>
+      invoke("git_checkout", {
+        path,
+        branch,
+        create: create ?? false,
+        workspaceRoot: rootForPath(path, scope),
+      }),
+    gitStage: (path, files) =>
+      invoke("git_stage", { path, files, workspaceRoot: rootForPath(path, scope) }),
+    gitUnstage: (path, files) =>
+      invoke("git_unstage", { path, files, workspaceRoot: rootForPath(path, scope) }),
+    gitCommit: (path, message) =>
+      invoke("git_commit", { path, message, workspaceRoot: rootForPath(path, scope) }),
+    gitDiscardFile: (path, file) =>
+      invoke("git_discard_file", { path, file, workspaceRoot: rootForPath(path, scope) }),
     writeFile: (path, content) =>
       invoke("fs_write_file", { path, content, workspaceRoot: rootForPath(path, scope) }),
     listDir: (path, corr) =>

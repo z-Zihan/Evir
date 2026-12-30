@@ -132,6 +132,45 @@ pub(crate) fn fs_apply_patch(
     write_file_atomically(&validated, &patched)
 }
 
+/// Delete a single regular file inside the workspace.
+#[tauri::command(async)]
+pub(crate) fn fs_delete_file(path: String, workspace_root: String) -> Result<(), String> {
+    let target = validate_path_in_workspace(&path, &workspace_root)?;
+    let meta = std::fs::symlink_metadata(&target).map_err(|error| error.to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err("refusing to delete symlink".to_owned());
+    }
+    if meta.is_dir() {
+        return Err("fs_delete_file only deletes files, not directories".to_owned());
+    }
+    std::fs::remove_file(&target).map_err(|error| error.to_string())
+}
+
+/// Move/rename a file inside the workspace (both source and destination validated).
+#[tauri::command(async)]
+pub(crate) fn fs_move_file(
+    from: String,
+    to: String,
+    workspace_root: String,
+) -> Result<(), String> {
+    let source = validate_path_in_workspace(&from, &workspace_root)?;
+    let dest = validate_path_in_workspace(&to, &workspace_root)?;
+    if !source.is_file() {
+        return Err("source file does not exist".to_owned());
+    }
+    if dest.exists() {
+        return Err("destination path already exists".to_owned());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    if std::fs::rename(&source, &dest).is_err() {
+        std::fs::copy(&source, &dest).map_err(|error| error.to_string())?;
+        std::fs::remove_file(&source).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// Search for files by name pattern in a directory tree (max depth 5).
 #[tauri::command(async)]
 pub(crate) fn fs_search_files(

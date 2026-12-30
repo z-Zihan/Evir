@@ -17,7 +17,7 @@ pub struct GitStatusEntry {
 
 #[derive(Serialize)]
 pub struct GitStatusResult {
-    is_repo: bool,
+    pub(crate) is_repo: bool,
     entries: Vec<GitStatusEntry>,
     branch: Option<String>,
 }

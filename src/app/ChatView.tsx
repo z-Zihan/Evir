@@ -263,7 +263,7 @@ export function ChatView({
   const conversationProject = currentConversation?.projectId
     ? projects.find((project) => project.id === currentConversation.projectId)
     : undefined;
-  const toolCalling = provider?.modelCapabilities?.toolCalling === true;
+  const toolCalling = effectiveProvider?.modelCapabilities?.toolCalling === true;
   const effectiveConversationMode =
     runtime.target === "web"
       ? "ask"

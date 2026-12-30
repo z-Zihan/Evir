@@ -141,11 +141,15 @@ export async function selectConversation(
   }
   set((state) => {
     // Viewing a conversation marks its results as seen (sidebar unread dots)
-    // and clears its settled-outcome mark.
+    // and clears its settled-outcome mark. Restore its own mode so /plan or
+    // /goal in another thread never leaks here.
     const runOutcomes = { ...state.runOutcomes };
     delete runOutcomes[id];
+    const conv = state.conversations.find((c) => c.id === id);
+    const restoredMode = state.conversationModes?.[id] ?? (conv?.projectId ? "agent" : state.mode);
     return {
       messages,
+      mode: restoredMode,
       runOutcomes,
       conversationViewedAt: { ...state.conversationViewedAt, [id]: Date.now() },
       // An in-memory approval (live run in this conversation) wins over the
