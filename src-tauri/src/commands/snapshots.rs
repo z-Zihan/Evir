@@ -119,10 +119,28 @@ pub(crate) fn fs_restore_snapshot(
     file_path: String,
     workspace_root: String,
 ) -> Result<bool, String> {
-    validate_component_id("snapshot run id", &run_id)?;
-    validate_component_id("snapshot id", &snapshot_id)?;
     let data_dir = app_data_dir(&app)?;
-    let snapshot_dir = data_dir.join("snapshots").join(&run_id);
+    restore_snapshot_in(
+        &data_dir,
+        &snapshot_id,
+        &run_id,
+        &file_path,
+        &workspace_root,
+    )
+}
+
+/// The restore logic behind `fs_restore_snapshot`, parameterized on the app
+/// data dir so the workspace boundary can be exercised without an AppHandle.
+pub(super) fn restore_snapshot_in(
+    data_dir: &Path,
+    snapshot_id: &str,
+    run_id: &str,
+    file_path: &str,
+    workspace_root: &str,
+) -> Result<bool, String> {
+    validate_component_id("snapshot run id", run_id)?;
+    validate_component_id("snapshot id", snapshot_id)?;
+    let snapshot_dir = data_dir.join("snapshots").join(run_id);
     let meta_path = snapshot_dir.join(format!("{snapshot_id}.json"));
     let meta_str =
         std::fs::read_to_string(&meta_path).map_err(|e| format!("snapshot not found: {e}"))?;
@@ -133,9 +151,9 @@ pub(crate) fn fs_restore_snapshot(
     // The meta file is writable by the agent itself (write_file), so the
     // recorded payload location must be re-confined to the app's snapshot
     // store — otherwise restore becomes an arbitrary-file-copy primitive.
-    let snapshot_payload = confine_snapshot_payload(&data_dir, recorded_snapshot_path)?;
+    let snapshot_payload = confine_snapshot_payload(data_dir, recorded_snapshot_path)?;
     let existed = meta["existed"].as_bool().unwrap_or(false);
-    let target = validate_path_in_workspace(&file_path, &workspace_root)?;
+    let target = validate_path_in_workspace(file_path, workspace_root)?;
     let recorded_path = meta["file_path"]
         .as_str()
         .ok_or("invalid snapshot metadata")?;
