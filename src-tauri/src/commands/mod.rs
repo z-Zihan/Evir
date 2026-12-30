@@ -29,6 +29,7 @@ mod git;
 mod git_ops;
 mod infra;
 mod plugin_cmds;
+mod plugin_host;
 mod processes;
 mod profile_cmds;
 mod secrets;
@@ -63,6 +64,17 @@ pub(crate) use plugin_cmds::{
     __cmd__plugin_read_manifest, __cmd__plugin_read_skills,
     __tauri_command_name_plugin_read_manifest, __tauri_command_name_plugin_read_skills,
     plugin_read_manifest, plugin_read_skills,
+};
+
+pub(crate) use plugin_host::{
+    __cmd__plugin_fetch_marketplace, __cmd__plugin_inspect_package, __cmd__plugin_install_git,
+    __cmd__plugin_install_package, __cmd__plugin_read_asset, __cmd__plugin_remove_cache,
+    __cmd__plugin_scan_workspace, __tauri_command_name_plugin_fetch_marketplace,
+    __tauri_command_name_plugin_inspect_package, __tauri_command_name_plugin_install_git,
+    __tauri_command_name_plugin_install_package, __tauri_command_name_plugin_read_asset,
+    __tauri_command_name_plugin_remove_cache, __tauri_command_name_plugin_scan_workspace,
+    plugin_fetch_marketplace, plugin_inspect_package, plugin_install_git, plugin_install_package,
+    plugin_read_asset, plugin_remove_cache, plugin_scan_workspace,
 };
 
 // User profiles (registry + per-profile DB/vault/logs paths).

@@ -7,6 +7,7 @@ import { SUBAGENT_TOOLS } from "../../core/tools/builtin/subagent-tool";
 import { BROWSER_TOOLS } from "../../core/tools/builtin/browser-tools";
 import { CANVAS_TOOLS } from "../../core/tools/builtin/canvas-tools";
 import { KNOWLEDGE_TOOLS } from "../../core/tools/builtin/knowledge-tools";
+import { PROGRESSIVE_SKILL_TOOLS } from "../../core/plugins/progressive-skills";
 import { COMPUTER_TOOLS } from "../../core/tools/builtin/computer-tools";
 import { BACKGROUND_TASK_TOOLS } from "../../core/tools/builtin/background-task-tools";
 import { createToolRegistry } from "../../core/tools/tool-registry-impl";
@@ -43,6 +44,7 @@ describe("built-in tool components", () => {
       ...CANVAS_TOOLS,
       ...BROWSER_TOOLS,
       ...KNOWLEDGE_TOOLS,
+      ...PROGRESSIVE_SKILL_TOOLS,
     ]
       .map(({ id }) => id)
       .sort();
@@ -153,7 +155,9 @@ describe("built-in tool components", () => {
 
     // The knowledge index lives in the shared entity store, so its tool
     // stays active on web; every FS/terminal/browser component stays off.
-    expect(toolRegistry.list().map(({ id }) => id)).toEqual(KNOWLEDGE_TOOLS.map(({ id }) => id));
+    expect(toolRegistry.list().map(({ id }) => id)).toEqual(
+      [...KNOWLEDGE_TOOLS, ...PROGRESSIVE_SKILL_TOOLS].map(({ id }) => id),
+    );
     expect(
       componentRuntime
         .inspect()

@@ -8,6 +8,7 @@ import { SUBAGENT_TOOLS } from "../../core/tools/builtin/subagent-tool";
 import { browserToolsForProvider } from "../../core/tools/builtin/browser-tools";
 import { CANVAS_TOOLS } from "../../core/tools/builtin/canvas-tools";
 import { KNOWLEDGE_TOOLS } from "../../core/tools/builtin/knowledge-tools";
+import { PROGRESSIVE_SKILL_TOOLS } from "../../core/plugins/progressive-skills";
 import { COMPUTER_TOOLS } from "../../core/tools/builtin/computer-tools";
 import { BACKGROUND_TASK_TOOLS } from "../../core/tools/builtin/background-task-tools";
 import { readAgentBrowserProvider } from "../../features/browser/browser-provider";
@@ -88,7 +89,9 @@ function createKnowledgeToolComponent(): ComponentDefinition<null> {
       return null;
     },
     activate(context) {
-      for (const tool of KNOWLEDGE_TOOLS) context.registerTool(tool);
+      for (const tool of [...KNOWLEDGE_TOOLS, ...PROGRESSIVE_SKILL_TOOLS]) {
+        context.registerTool(tool);
+      }
     },
   };
   return definition;

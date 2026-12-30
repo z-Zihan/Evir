@@ -5,6 +5,7 @@ import { SEARCH_AND_GIT_TOOLS } from "../../core/tools/builtin/search-and-git-to
 import { WEB_FETCH_TOOLS } from "../../core/tools/builtin/web-fetch-tool";
 import { SUBAGENT_TOOLS } from "../../core/tools/builtin/subagent-tool";
 import { KNOWLEDGE_TOOLS } from "../../core/tools/builtin/knowledge-tools";
+import { PROGRESSIVE_SKILL_TOOLS } from "../../core/plugins/progressive-skills";
 import { BROWSER_TOOLS } from "../../core/tools/builtin/browser-tools";
 import { CANVAS_TOOLS } from "../../core/tools/builtin/canvas-tools";
 import { createRuntime } from "../create-runtime";
@@ -34,6 +35,7 @@ describe("createRuntime component assembly", () => {
         ...CANVAS_TOOLS,
         ...BROWSER_TOOLS,
         ...KNOWLEDGE_TOOLS,
+        ...PROGRESSIVE_SKILL_TOOLS,
       ]
         .map(({ id }) => id)
         .sort(),
@@ -91,8 +93,13 @@ describe("createRuntime component assembly", () => {
     const runtime = createRuntime();
 
     expect(runtime.target).toBe("web");
-    // Web keeps only the target-agnostic knowledge tool (shared entity index).
-    expect(runtime.toolRegistry?.list().map(({ id }) => id)).toEqual(["search_knowledge"]);
+    // Web keeps only the target-agnostic knowledge & progressive skill tools.
+    expect(
+      runtime.toolRegistry
+        ?.list()
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual(["load_skill", "search_knowledge", "skill_read_asset"]);
   });
 
   it("keeps background tasks incompatible in Web even when enabled", () => {

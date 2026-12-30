@@ -31,7 +31,7 @@ export interface AgentRunContext {
 }
 
 export interface SubagentRequest {
-  role: "explorer" | "worker";
+  role: string;
   description: string;
   prompt: string;
   isolation?: "worktree";

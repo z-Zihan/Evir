@@ -6,7 +6,7 @@ export const SUBAGENT_MAX_DEPTH = 1;
 const MAX_REPORT_CHARS = 8_000;
 
 const spawnSubagentSchema = z.object({
-  role: z.enum(["explorer", "worker"]).default("explorer"),
+  role: z.string().trim().min(1).max(80).default("explorer"),
   description: z.string().trim().min(1).max(100),
   prompt: z.string().trim().min(1).max(8_000),
   isolation: z.enum(["shared", "worktree"]).optional(),
@@ -42,9 +42,8 @@ export function createSubagentTool(): ToolDefinition {
       properties: {
         role: {
           type: "string",
-          enum: ["explorer", "worker"],
           description:
-            "explorer = read-only investigation; worker = can edit/run commands (subject to approval).",
+            "Subagent role: built-in 'explorer' (read-only), 'worker' (can edit/run commands subject to approval), or any installed plugin/workspace custom agent name.",
         },
         description: {
           type: "string",
@@ -87,7 +86,7 @@ export function createSubagentTool(): ToolDefinition {
         };
       }
       const isolation =
-        parsed.data.role === "worker" && parsed.data.isolation === "worktree"
+        parsed.data.role !== "explorer" && parsed.data.isolation === "worktree"
           ? ("worktree" as const)
           : undefined;
       try {

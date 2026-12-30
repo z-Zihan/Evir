@@ -1204,10 +1204,10 @@
     "switchingVeilHint": "Stopping this profile's active work and loading the target."
   },
   "plugins": {
-    "eyebrow": "Local capability packages",
-    "pageDescription": "Plugins package slash commands, skills and settings as declarative manifests installed from a local folder. No code execution, no marketplace — everything stays on this device and inside the current user's data.",
+    "eyebrow": "Extensions & Plugins (CC · Codex · Skills)",
+    "pageDescription": "Native 1:1 compatibility for Claude Code (.claude-plugin), OpenAI Codex (.codex-plugin), Agent Skills, and Evir v1 packages — supporting skills, commands, custom subagents, lifecycle hooks, bundled MCP servers, LSP, settings, Git install, and Marketplaces.",
     "installTitle": "Install",
-    "installDescription": "Pick a folder containing a validated manifest.json. Contributions and permissions are reviewed before anything is installed.",
+    "installDescription": "Pick a folder containing .claude-plugin/plugin.json, .codex-plugin/plugin.json, or Evir manifest.json. Contributions and permissions are reviewed before installing.",
     "installFromFolder": "Install from folder",
     "desktopOnly": "Installing plugins requires the desktop app.",
     "installedTitle": "Installed plugins",
@@ -1223,12 +1223,18 @@
     "confirmInstall": "Install plugin",
     "permissionsTitle": "Permissions",
     "noNewPermissions": "No new permissions compared to the installed version.",
-    "permissionsFootnote": "Plugins cannot run code, access the shell, or read files at runtime. Contributions are declarative only.",
+    "permissionsFootnote": "Hooks, bundled MCP servers, and command scripts execute under Evir permission profiles and are audited in the Runtime tab.",
     "sourceLabel": "Source",
     "permission": {
       "slash-commands": "Contribute slash commands",
-      "skills": "Contribute skills",
-      "settings": "Own settings toggles"
+      "skills": "Contribute Agent Skills",
+      "settings": "Own userConfig settings",
+      "hooks": "Run lifecycle hooks (PreToolUse, PostToolUse, etc.)",
+      "mcp-servers": "Activate bundled MCP servers (.mcp.json)",
+      "subagents": "Provide custom subagent definitions (agents/*.md)",
+      "lsp-servers": "Declare language server metadata (.lsp.json)",
+      "connectors": "Declare external connectors / apps",
+      "rules": "Inject plugin rules into agent context"
     },
     "deleteTitle": "Uninstall this plugin?",
     "deleteDescription": "{{name}} and its contributed commands, skills and settings will be removed for the current user.",
@@ -1241,7 +1247,58 @@
     "newHighRiskSkills": "New high-risk skills (need re-confirmation): {{ids}}",
     "skillsTruncated": "Skills over the 60,000-byte bound were truncated: {{ids}}",
     "skillIdCollision": "Skill id collides with an inline declaration",
-    "tooManySkills": "More than 20 skills declared"
+    "tooManySkills": "More than 20 skills declared",
+    "scope": "Scope",
+    "scopes": {
+      "managed": "Managed",
+      "local": "Local",
+      "project": "Project",
+      "user": "User"
+    },
+    "tabs": {
+      "installed": "Installed",
+      "install": "Install & Workspace",
+      "marketplace": "Marketplace",
+      "runtime": "Active Runtime"
+    },
+    "gitInstallTitle": "Install from Git / GitHub",
+    "gitInstallDescription": "Clone a plugin repository using owner/repo shorthand, HTTPS, or SSH git@ URL into the local versioned cache.",
+    "gitUrlPlaceholder": "owner/repo or https://github.com/org/plugin.git",
+    "gitRefPlaceholder": "branch / tag",
+    "gitSubdirPlaceholder": "subdir (optional)",
+    "gitInstallButton": "Clone & Install",
+    "marketplace": {
+      "addSourceTitle": "Add Marketplace Catalog",
+      "addSourceDescription": "Register a local directory path or HTTPS URL containing .claude-plugin/marketplace.json.",
+      "sourcePlaceholder": "/path/to/marketplace or https://.../marketplace.json",
+      "add": "Add Catalog",
+      "filterPlaceholder": "Filter plugins by name or category...",
+      "catalogCount": "{{count}} catalogs",
+      "empty": "No marketplace catalogs registered yet. Add a local folder or HTTPS URL above, or scan a workspace with marketplace.json.",
+      "refresh": "Sync catalog",
+      "remove": "Remove catalog",
+      "installed": "Installed",
+      "install": "Install",
+      "added": "Added {{name}} ({{count}} plugins)"
+    },
+    "runtime": {
+      "workspaceDiscoveryTitle": "Workspace Auto-Discovery",
+      "workspaceDiscoveryDescription": "Discover .agents/skills, .claude/, .codex/, .evir/, AGENTS.md, CLAUDE.md, and .mcp.json in the active project.",
+      "scanWorkspace": "Scan Workspace",
+      "workspaceScanned": "Workspace scanned: {{skills}} skills, {{commands}} commands, {{agents}} agents",
+      "skillsCount": "{{count}} skills",
+      "commandsCount": "{{count}} commands",
+      "agentsCount": "{{count}} agents",
+      "hooksTitle": "Active Lifecycle Hooks ({{count}})",
+      "hooksEmpty": "No lifecycle hooks active.",
+      "recentHookAudit": "Recent Hook Audit",
+      "hookBadge": "{{count}} hooks",
+      "subagentsTitle": "Custom Subagents ({{count}})",
+      "commandsTitle": "Slash Commands ({{count}})",
+      "mcpTitle": "Bundled MCP Servers ({{count}})",
+      "lspTitle": "LSP Servers ({{count}})",
+      "none": "None active"
+    }
   },
   "trace": {
     "details": "Run details",

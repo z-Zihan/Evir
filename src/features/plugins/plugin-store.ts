@@ -3,8 +3,15 @@ import { z } from "zod";
 import { tauriInvoke } from "../../runtime/tauri-ipc";
 import { getRuntime } from "../../runtime/use-runtime";
 import { getStructuredStorage } from "../../runtime/structured-storage";
+import type { InspectedPluginPackage } from "../../runtime/desktop-storage-adapter";
 import { useSkillStore } from "../skills/skill-store";
 import { logger } from "../../core/logging/logger";
+import { parseMarketplaceCatalog, sortPluginsByScopePrecedence } from "../../core/plugins/loader";
+import {
+  registerProgressiveExtensionRegistry,
+  type ProgressiveSkillSource,
+} from "../../core/plugins/progressive-skills";
+import type { MarketplaceCatalog, PluginScope, PluginSettingValue } from "../../core/plugins/types";
 import {
   effectivePermissions,
   permissionDiff,
@@ -12,57 +19,27 @@ import {
   pluginRecordSchema,
   type PluginManifest,
   type PluginRecord,
-  type PluginSettingValue,
 } from "./plugin-types";
 import { usePluginContributionStore } from "./plugin-contributions";
+import {
+  buildPluginRecordFromPackage,
+  buildSlashCommandsForContributions,
+  legacySkillFileSchema,
+  normalizeInspectedPackage,
+  normalizeWorkspaceDiscovery,
+  type DiscoveredWorkspaceState,
+  type NormalizedPackageInstall,
+} from "./plugin-package-adapter";
+import {
+  setDiscoveredWorkspaceContext,
+  syncEnabledPluginsToRuntime,
+} from "./plugin-runtime-bridge";
 
-/**
- * Plugin lifecycle v1 (§43-48): declarative manifests installed from a local
- * folder (desktop). Records persist in the per-profile `plugins` entity, so
- * enablement/settings are user-scoped by construction. Enable/disable
- * recomputes contributions live: slash commands enter/leave the palette and
- * skills enter/leave the skill catalog without a restart.
- */
-
-/** Per-skill metadata file (skills/<id>/manifest.json) — metadata only. */
 const skillMetaSchema = z.object({
   name: z.string().min(1).max(60).optional(),
   description: z.string().max(300).optional(),
   riskLevel: z.enum(["low", "medium", "high"]).optional(),
 });
-
-/** What plugin_read_skills returns per direct subdirectory of skills/. */
-const skillFileSchema = z.object({
-  id: z.string().min(1).max(64),
-  skillMd: z.string(),
-  manifestJson: z.string().nullable(),
-  truncated: z.boolean(),
-});
-
-interface PluginState {
-  plugins: PluginRecord[];
-  loaded: boolean;
-  load: () => Promise<void>;
-  /** Desktop: pick a folder, validate its manifest, return it for confirmation. */
-  readManifestFromFolder: () => Promise<PluginManifest & { sourcePath: string }>;
-  /** PLUG-2: expand `contributes.skillsFrom` into inline skills via the
-   * Rust path-bounded read; bodies are copied into the manifest so nothing
-   * is read from the source folder after install. Returns the expanded
-   * manifest plus per-file truncation flags for the confirm UI. */
-  expandSkillsFromFolder: (
-    manifest: PluginManifest,
-    sourcePath: string,
-  ) => Promise<{ manifest: PluginManifest; truncatedSkills: string[] }>;
-  install: (manifest: PluginManifest, sourcePath: string) => Promise<PluginRecord>;
-  uninstall: (pluginId: string) => Promise<void>;
-  setEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
-  getSetting: (
-    pluginId: string,
-    key: string,
-    fallback: PluginSettingValue,
-  ) => Promise<PluginSettingValue>;
-  setSetting: (pluginId: string, key: string, value: PluginSettingValue) => Promise<void>;
-}
 
 function settingKey(pluginId: string): string {
   return `plugin:${pluginId}`;
@@ -72,70 +49,260 @@ async function writeRecord(record: PluginRecord): Promise<void> {
   await getStructuredStorage().write("plugins", record.id, record);
 }
 
-/** Recompute palette/skill contributions from the enabled set. */
-async function publishContributions(plugins: PluginRecord[]): Promise<void> {
-  const enabled = plugins.filter((plugin) => plugin.enabled);
-  usePluginContributionStore.getState().replaceSlashCommands(
-    enabled.flatMap((plugin) =>
-      (plugin.manifest.contributes?.slashCommands ?? []).map((command) => ({
-        pluginId: plugin.id,
-        pluginName: plugin.name,
-        id: command.id,
-        description: command.description ?? `${plugin.name} command`,
-        promptTemplate: command.promptTemplate ?? "",
-        run: () => {
-          // Declarative behavior: insert the prompt template into the
-          // composer. No arbitrary code ever runs.
-          window.dispatchEvent(
-            new CustomEvent("evir:plugin-command", {
-              detail: { template: command.promptTemplate ?? "" },
-            }),
-          );
-        },
-      })),
-    ),
+export interface WorkspaceDiscoveryView {
+  workspaceRoot: string;
+  skills: DiscoveredWorkspaceState["skills"];
+  commands: DiscoveredWorkspaceState["commands"];
+  agents: DiscoveredWorkspaceState["agents"];
+  agentsMd: string | null;
+  claudeMd: string | null;
+  mcpServers: DiscoveredWorkspaceState["mcpServers"];
+  marketplaces: MarketplaceCatalog[];
+}
+
+interface PluginState {
+  plugins: PluginRecord[];
+  loaded: boolean;
+  marketplaces: MarketplaceCatalog[];
+  workspaceDiscovery: WorkspaceDiscoveryView | null;
+  load: () => Promise<void>;
+  readManifestFromFolder: () => Promise<PluginManifest & { sourcePath: string }>;
+  expandSkillsFromFolder: (
+    manifest: PluginManifest,
+    sourcePath: string,
+  ) => Promise<{ manifest: PluginManifest; truncatedSkills: string[] }>;
+  inspectPackageFolder: (folder?: string, scope?: PluginScope) => Promise<NormalizedPackageInstall>;
+  installPackage: (
+    pkg: NormalizedPackageInstall,
+    options?: { copyToCache?: boolean },
+  ) => Promise<PluginRecord>;
+  installFromGit: (params: {
+    url: string;
+    gitRef?: string;
+    subdir?: string;
+    scope?: PluginScope;
+  }) => Promise<PluginRecord>;
+  scanWorkspace: (workspaceRoot?: string) => Promise<WorkspaceDiscoveryView | null>;
+  addMarketplace: (source: string) => Promise<MarketplaceCatalog>;
+  refreshMarketplace: (id: string) => Promise<MarketplaceCatalog>;
+  removeMarketplace: (id: string) => Promise<void>;
+  installFromMarketplace: (
+    marketplaceId: string,
+    pluginName: string,
+    scope?: PluginScope,
+  ) => Promise<PluginRecord>;
+  install: (manifest: PluginManifest, sourcePath: string) => Promise<PluginRecord>;
+  uninstall: (pluginId: string) => Promise<void>;
+  setEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
+  setScope: (pluginId: string, scope: PluginScope) => Promise<void>;
+  getSetting: (
+    pluginId: string,
+    key: string,
+    fallback: PluginSettingValue,
+  ) => Promise<PluginSettingValue>;
+  setSetting: (pluginId: string, key: string, value: PluginSettingValue) => Promise<void>;
+}
+
+async function fetchMarketplaceSource(source: string): Promise<MarketplaceCatalog> {
+  const trimmed = source.trim();
+  if (!trimmed) throw new Error("Marketplace source is required");
+  if (/^https?:\/\//i.test(trimmed)) {
+    const url = trimmed.endsWith(".json")
+      ? trimmed
+      : `${trimmed.replace(/\/+$/, "")}/.claude-plugin/marketplace.json`;
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Marketplace HTTP ${response.status}: ${url}`);
+    }
+    const raw = await response.text();
+    return parseMarketplaceCatalog(raw, trimmed);
+  }
+  if (!("__TAURI_INTERNALS__" in globalThis)) {
+    throw new Error("plugins.desktopOnly");
+  }
+  const raw = await tauriInvoke<string>("plugin_fetch_marketplace", { source: trimmed });
+  return parseMarketplaceCatalog(raw, trimmed);
+}
+
+async function loadAllSettingsMap(
+  plugins: readonly PluginRecord[],
+): Promise<Map<string, Record<string, PluginSettingValue>>> {
+  const map = new Map<string, Record<string, PluginSettingValue>>();
+  const storage = getStructuredStorage();
+  await Promise.all(
+    plugins.map(async (plugin) => {
+      const record = await storage
+        .read<{ name: string; value: Record<string, PluginSettingValue> }>(
+          "settings",
+          settingKey(plugin.id),
+        )
+        .catch(() => null);
+      const defaults: Record<string, PluginSettingValue> = {};
+      for (const def of plugin.manifest.contributes?.settings ?? []) {
+        defaults[def.key] = def.default;
+      }
+      map.set(plugin.id, { ...defaults, ...(record?.value ?? {}) });
+    }),
   );
-  const skillEntries = enabled.flatMap((plugin) =>
-    (plugin.manifest.contributes?.skills ?? []).map((skill) => ({
-      pluginId: plugin.id,
+  return map;
+}
+
+function registerProgressiveRegistry(
+  plugins: readonly PluginRecord[],
+  workspace: WorkspaceDiscoveryView | null,
+): void {
+  registerProgressiveExtensionRegistry(() => ({
+    listSkills: (): ProgressiveSkillSource[] => {
+      const skillStore = useSkillStore.getState();
+      return skillStore.skills.map((s) => {
+        const plugin = s.pluginId ? plugins.find((p) => p.id === s.pluginId) : undefined;
+        const rawSkillId = s.pluginId
+          ? s.manifest.id.replace(`${s.pluginId}--`, "")
+          : s.manifest.id;
+        const pluginSkill = plugin?.manifest.contributes?.skills?.find(
+          (sk) => sk.id === rawSkillId,
+        );
+        const pluginAssetIndex = plugin?.skillAssets?.[rawSkillId];
+        const wsSkill = workspace?.skills.find(
+          (w) => w.id === s.manifest.id || `workspace--${w.id}` === s.manifest.id,
+        );
+        return {
+          id: s.manifest.id,
+          name: s.manifest.name,
+          description: s.manifest.description,
+          ...(s.pluginId ? { pluginId: s.pluginId } : {}),
+          ...(plugin?.cachePath && pluginAssetIndex
+            ? { cachePath: plugin.cachePath, skillDirRel: pluginAssetIndex.skillDirRel }
+            : {}),
+          ...(workspace && wsSkill
+            ? { cachePath: workspace.workspaceRoot, skillDirRel: wsSkill.skillDirRel }
+            : {}),
+          assets: pluginAssetIndex?.assets ?? wsSkill?.assets ?? [],
+          content: pluginSkill?.content ?? wsSkill?.content ?? "",
+        };
+      });
+    },
+    readSkillAsset: async (skill, relPath) => {
+      if (!skill.cachePath || !skill.skillDirRel) {
+        throw new Error("Skill does not have an on-disk asset root");
+      }
+      const fullRel = `${skill.skillDirRel}/${relPath.replace(/^\/+/, "")}`;
+      if (!("__TAURI_INTERNALS__" in globalThis)) {
+        throw new Error("Reading skill disk assets requires Evir Desktop");
+      }
+      return tauriInvoke<string>("plugin_read_asset", {
+        cachePath: skill.cachePath,
+        relativePath: fullRel,
+      });
+    },
+    listAgents: () => [
+      ...plugins.filter((p) => p.enabled).flatMap((p) => p.agents ?? []),
+      ...(workspace?.agents ?? []),
+    ],
+  }));
+}
+
+/** Recompute palette, skills, hooks, bundled MCP servers, and workspace rules live. */
+async function publishAllContributions(
+  plugins: PluginRecord[],
+  workspace: WorkspaceDiscoveryView | null,
+): Promise<void> {
+  const sorted = sortPluginsByScopePrecedence(plugins);
+  const slashCommands = buildSlashCommandsForContributions(sorted, workspace);
+  usePluginContributionStore.getState().replaceSlashCommands(slashCommands);
+
+  const skillEntries = sorted
+    .filter((plugin) => plugin.enabled)
+    .flatMap((plugin) =>
+      (plugin.manifest.contributes?.skills ?? []).map((skill) => ({
+        pluginId: plugin.id,
+        manifest: {
+          schemaVersion: 1 as const,
+          id: `${plugin.id}--${skill.id}`,
+          name: skill.name,
+          version: plugin.version,
+          description: skill.description,
+          entry: "manifest.json",
+          source: "imported" as const,
+          capabilities: [],
+          optionalCapabilities: [],
+          optionalMcpServers: [],
+          riskLevel: skill.riskLevel ?? ("low" as const),
+        },
+        content: skill.content,
+      })),
+    );
+  await useSkillStore.getState().mergePluginSkills(skillEntries);
+
+  if (workspace && workspace.skills.length > 0) {
+    const wsSkills = workspace.skills.map((s) => ({
+      pluginId: "workspace",
       manifest: {
         schemaVersion: 1 as const,
-        id: `${plugin.id}--${skill.id}`,
-        name: skill.name,
-        version: plugin.version,
-        description: skill.description,
-        entry: "manifest.json",
+        id: `workspace--${s.id}`,
+        name: s.name,
+        version: "0.0.0",
+        description: s.description,
+        entry: "SKILL.md",
         source: "imported" as const,
         capabilities: [],
         optionalCapabilities: [],
         optionalMcpServers: [],
-        riskLevel: skill.riskLevel ?? "low",
+        riskLevel: "low" as const,
       },
-      content: skill.content,
-    })),
+      content: s.content,
+    }));
+    await useSkillStore.getState().mergePluginSkills(wsSkills);
+  }
+
+  setDiscoveredWorkspaceContext(
+    workspace
+      ? {
+          workspaceRoot: workspace.workspaceRoot,
+          skills: workspace.skills.map((s) => ({
+            id: `workspace--${s.id}`,
+            name: s.name,
+            description: s.description,
+            content: s.content,
+            skillDirRel: s.skillDirRel,
+            assets: s.assets,
+          })),
+          commands: workspace.commands,
+          agents: workspace.agents,
+          ...(workspace.agentsMd ? { agentsMd: workspace.agentsMd } : {}),
+          ...(workspace.claudeMd ? { claudeMd: workspace.claudeMd } : {}),
+        }
+      : null,
   );
-  await useSkillStore.getState().mergePluginSkills(skillEntries);
+
+  registerProgressiveRegistry(sorted, workspace);
+  const settingsMap = await loadAllSettingsMap(sorted);
+  await syncEnabledPluginsToRuntime(sorted, settingsMap);
 }
 
 export const usePluginStore = create<PluginState>((set, get) => ({
   plugins: [],
   loaded: false,
+  marketplaces: [],
+  workspaceDiscovery: null,
 
   load: async () => {
     try {
       const records = await getStructuredStorage().readAll<PluginRecord>("plugins");
-      const parsed = records.flatMap((record) => {
-        const result = pluginRecordSchema.safeParse(record);
-        if (!result.success) {
-          logger.warn("skill", "plugin.record-invalid", {
-            pluginId: (record as { id?: string })?.id ?? "unknown",
-          });
-          return [];
-        }
-        return [result.data];
-      });
+      const parsed = sortPluginsByScopePrecedence(
+        records.flatMap((record) => {
+          const result = pluginRecordSchema.safeParse(record);
+          if (!result.success) {
+            logger.warn("skill", "plugin.record-invalid", {
+              pluginId: (record as { id?: string })?.id ?? "unknown",
+            });
+            return [];
+          }
+          return [result.data];
+        }),
+      );
       set({ plugins: parsed, loaded: true });
-      await publishContributions(parsed);
+      await publishAllContributions(parsed, get().workspaceDiscovery);
     } catch (error) {
       set({ loaded: true });
       logger.warn("skill", "plugin.load-failed", {
@@ -159,7 +326,7 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       return { manifest, truncatedSkills: [] };
     }
     if (!("__TAURI_INTERNALS__" in globalThis)) throw new Error("plugins.desktopOnly");
-    const files = skillFileSchema
+    const files = legacySkillFileSchema
       .array()
       .parse(await tauriInvoke<unknown[]>("plugin_read_skills", { folder: sourcePath }));
     const truncatedSkills = files.filter((file) => file.truncated).map((file) => file.id);
@@ -176,8 +343,6 @@ export const usePluginStore = create<PluginState>((set, get) => ({
         ...(meta.riskLevel !== undefined ? { riskLevel: meta.riskLevel } : {}),
       };
     });
-    // Inline skills win the id namespace: a collision between declared and
-    // folder skills is a manifest bug, reject instead of silently dropping.
     const inline = manifest.contributes?.skills ?? [];
     const ids = new Set(expanded.map((skill) => skill.id));
     if (inline.some((skill) => ids.has(skill.id))) {
@@ -189,26 +354,143 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       ...manifest,
       contributes: { ...manifest.contributes, skills: merged },
     };
-    // Re-validate the expanded manifest through the same schema the record
-    // persists with — folder content must satisfy the inline-skill contract.
     pluginManifestSchema.parse(next);
     return { manifest: next, truncatedSkills };
   },
 
+  inspectPackageFolder: async (folder, scope = "user") => {
+    const targetFolder = folder ?? (await getRuntime().selectWorkspaceDirectory?.());
+    if (!targetFolder) throw new Error("plugins.cancelled");
+    if (!("__TAURI_INTERNALS__" in globalThis)) throw new Error("plugins.desktopOnly");
+    const inspected = await tauriInvoke<InspectedPluginPackage>("plugin_inspect_package", {
+      folder: targetFolder,
+    });
+    return normalizeInspectedPackage(inspected, targetFolder, scope);
+  },
+
+  installPackage: async (pkg, options) => {
+    const existing = get().plugins.find((plugin) => plugin.id === pkg.manifest.id);
+    let cachePath = pkg.cachePath;
+    if (!cachePath && options?.copyToCache !== false && "__TAURI_INTERNALS__" in globalThis) {
+      cachePath = await tauriInvoke<string>("plugin_install_package", {
+        folder: pkg.sourcePath,
+        pluginId: pkg.manifest.id,
+        version: pkg.manifest.version,
+      });
+    }
+    const record = buildPluginRecordFromPackage(
+      { ...pkg, ...(cachePath ? { cachePath } : {}) },
+      existing,
+    );
+    await writeRecord(record);
+    const next = sortPluginsByScopePrecedence([
+      ...get().plugins.filter((plugin) => plugin.id !== record.id),
+      record,
+    ]);
+    set({ plugins: next });
+    await publishAllContributions(next, get().workspaceDiscovery);
+    logger.info("skill", "plugin.installed", {
+      pluginId: record.id,
+      version: record.version,
+      format: record.format ?? "evir-v1",
+      newPermissions: existing
+        ? permissionDiff(existing.permissions, record.permissions)
+        : record.permissions,
+    });
+    return record;
+  },
+
+  installFromGit: async ({ url, gitRef, subdir, scope = "user" }) => {
+    if (!("__TAURI_INTERNALS__" in globalThis)) throw new Error("plugins.desktopOnly");
+    const stagingId = `git-${Date.now().toString(36)}`;
+    const clonedDir = await tauriInvoke<string>("plugin_install_git", {
+      url,
+      gitRef: gitRef ?? null,
+      subdir: subdir ?? null,
+      pluginId: stagingId,
+      version: "0.0.0-staging",
+    });
+    try {
+      const inspected = await tauriInvoke<InspectedPluginPackage>("plugin_inspect_package", {
+        folder: clonedDir,
+      });
+      const normalized = normalizeInspectedPackage(inspected, url, scope);
+      const cachePath = await tauriInvoke<string>("plugin_install_package", {
+        folder: clonedDir,
+        pluginId: normalized.manifest.id,
+        version: normalized.manifest.version,
+      });
+      return await get().installPackage({ ...normalized, cachePath }, { copyToCache: false });
+    } finally {
+      await tauriInvoke("plugin_remove_cache", { cachePath: clonedDir }).catch(() => undefined);
+    }
+  },
+
+  scanWorkspace: async (workspaceRoot) => {
+    const root = workspaceRoot ?? getRuntime().getWorkspaceRoot?.() ?? undefined;
+    if (!root || !("__TAURI_INTERNALS__" in globalThis)) return null;
+    const raw = await tauriInvoke<
+      import("../../runtime/desktop-storage-adapter").WorkspaceDiscovery
+    >("plugin_scan_workspace", { workspaceRoot: root });
+    const normalized = normalizeWorkspaceDiscovery(root, raw);
+    set({ workspaceDiscovery: normalized });
+    await publishAllContributions(get().plugins, normalized);
+    return normalized;
+  },
+
+  addMarketplace: async (source) => {
+    const catalog = await fetchMarketplaceSource(source);
+    const next = [...get().marketplaces.filter((m) => m.id !== catalog.id), catalog];
+    set({ marketplaces: next });
+    return catalog;
+  },
+
+  refreshMarketplace: async (id) => {
+    const existing = get().marketplaces.find((m) => m.id === id);
+    if (!existing) throw new Error(`Marketplace not found: ${id}`);
+    const refreshed = await fetchMarketplaceSource(existing.source);
+    set({
+      marketplaces: get().marketplaces.map((m) => (m.id === id ? refreshed : m)),
+    });
+    return refreshed;
+  },
+
+  removeMarketplace: (id) => {
+    set({ marketplaces: get().marketplaces.filter((m) => m.id !== id) });
+    return Promise.resolve();
+  },
+
+  installFromMarketplace: async (marketplaceId, pluginName, scope = "user") => {
+    const catalog = get().marketplaces.find((m) => m.id === marketplaceId);
+    if (!catalog) throw new Error(`Marketplace not found: ${marketplaceId}`);
+    const entry = catalog.plugins.find((p) => p.name === pluginName);
+    if (!entry) throw new Error(`Plugin ${pluginName} not found in ${catalog.name}`);
+    if (entry.localPath) {
+      const pkg = await get().inspectPackageFolder(entry.localPath, scope);
+      return get().installPackage(pkg);
+    }
+    if (entry.repository) {
+      return get().installFromGit({
+        url: entry.repository,
+        ...(entry.gitRef ? { gitRef: entry.gitRef } : {}),
+        ...(entry.subdir ? { subdir: entry.subdir } : {}),
+        scope,
+      });
+    }
+    throw new Error(`Unsupported marketplace source for ${pluginName} (${catalog.name})`);
+  },
+
   install: async (manifest, sourcePath) => {
     const existing = get().plugins.find((plugin) => plugin.id === manifest.id);
-    // Reinstall with newly granted permissions is the caller's decision to
-    // confirm (permissionDiff is surfaced by the settings UI); the store just
-    // records the outcome atomically.
     const usedPermissions = effectivePermissions(manifest);
     const now = Date.now();
-    // Assigned field-by-field: conditional spreads widen to `| undefined`
-    // under exactOptionalPropertyTypes.
     const record: PluginRecord = {
       id: manifest.id,
       name: manifest.name,
       version: manifest.version,
       sourcePath,
+      format: "evir-v1",
+      scope: "user",
       permissions: usedPermissions,
       manifest,
       enabled: existing?.enabled ?? true,
@@ -219,9 +501,12 @@ export const usePluginStore = create<PluginState>((set, get) => ({
     if (manifest.author !== undefined) record.author = manifest.author;
     if (manifest.homepage !== undefined) record.homepage = manifest.homepage;
     await writeRecord(record);
-    const next = [...get().plugins.filter((plugin) => plugin.id !== record.id), record];
+    const next = sortPluginsByScopePrecedence([
+      ...get().plugins.filter((plugin) => plugin.id !== record.id),
+      record,
+    ]);
     set({ plugins: next });
-    await publishContributions(next);
+    await publishAllContributions(next, get().workspaceDiscovery);
     logger.info("skill", "plugin.installed", {
       pluginId: record.id,
       version: record.version,
@@ -233,11 +518,17 @@ export const usePluginStore = create<PluginState>((set, get) => ({
   },
 
   uninstall: async (pluginId) => {
+    const existing = get().plugins.find((p) => p.id === pluginId);
+    if (existing?.cachePath && "__TAURI_INTERNALS__" in globalThis) {
+      await tauriInvoke("plugin_remove_cache", { cachePath: existing.cachePath }).catch(
+        () => undefined,
+      );
+    }
     await getStructuredStorage().delete("plugins", pluginId);
     await getStructuredStorage().delete("settings", settingKey(pluginId));
     const next = get().plugins.filter((plugin) => plugin.id !== pluginId);
     set({ plugins: next });
-    await publishContributions(next);
+    await publishAllContributions(next, get().workspaceDiscovery);
     await useSkillStore.getState().purgePluginSkills(pluginId);
     logger.info("skill", "plugin.uninstalled", { pluginId });
   },
@@ -247,12 +538,24 @@ export const usePluginStore = create<PluginState>((set, get) => ({
     if (!plugin) throw new Error(`plugin not found: ${pluginId}`);
     const updated: PluginRecord = { ...plugin, enabled, updatedAt: Date.now() };
     await writeRecord(updated);
-    const next = get().plugins.map((candidate) =>
-      candidate.id === pluginId ? updated : candidate,
+    const next = sortPluginsByScopePrecedence(
+      get().plugins.map((candidate) => (candidate.id === pluginId ? updated : candidate)),
     );
     set({ plugins: next });
-    await publishContributions(next);
+    await publishAllContributions(next, get().workspaceDiscovery);
     logger.info("skill", "plugin.enabled-changed", { pluginId, enabled });
+  },
+
+  setScope: async (pluginId, scope) => {
+    const plugin = get().plugins.find((candidate) => candidate.id === pluginId);
+    if (!plugin) throw new Error(`plugin not found: ${pluginId}`);
+    const updated: PluginRecord = { ...plugin, scope, updatedAt: Date.now() };
+    await writeRecord(updated);
+    const next = sortPluginsByScopePrecedence(
+      get().plugins.map((candidate) => (candidate.id === pluginId ? updated : candidate)),
+    );
+    set({ plugins: next });
+    await publishAllContributions(next, get().workspaceDiscovery);
   },
 
   getSetting: async (pluginId, key, fallback) => {
@@ -261,15 +564,10 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       value: Record<string, PluginSettingValue>;
     }>("settings", settingKey(pluginId));
     const value: PluginSettingValue | undefined = record?.value?.[key];
-    // Type-aware read: a stored value whose type no longer matches the
-    // manifest's declared type (plugin updated the schema) falls back to the
-    // declared default instead of leaking a stale value into a new control.
     return value !== undefined && typeof value === typeof fallback ? value : fallback;
   },
 
   setSetting: async (pluginId, key, value) => {
-    // Reject values that bypass the settings contract (PLUG-1: Zod-validated
-    // manifest types are the only accepted shapes).
     if (typeof value !== "boolean" && typeof value !== "string" && typeof value !== "number") {
       throw new Error("plugin setting value must be boolean, string, or number");
     }
@@ -288,5 +586,6 @@ export const usePluginStore = create<PluginState>((set, get) => ({
       name: settingKey(pluginId),
       value: next,
     });
+    await publishAllContributions(get().plugins, get().workspaceDiscovery);
   },
 }));

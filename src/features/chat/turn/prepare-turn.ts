@@ -24,6 +24,10 @@ import { summarizeAndPersist } from "../context-compaction";
 import type { AgentRunRecord } from "../agent-run-record";
 import { effectiveModeForModel } from "../../projects/conversation-mode";
 import { routeSkill } from "../../../core/skills/skill-router";
+import { formatSkillsForProgressivePrompt } from "../../../core/plugins/progressive-skills";
+import { sharedPluginHooksEngine } from "../../../core/plugins/hooks-engine";
+import { usePluginStore } from "../../plugins/plugin-store";
+import { getDiscoveredWorkspaceContext } from "../../plugins/plugin-runtime-bridge";
 import type { InstalledSkill } from "../../../core/skills/types";
 import { visibleForConversation } from "../stream-ownership";
 import { activeTraceFor } from "../../tracing/trace-recorder";
@@ -48,6 +52,16 @@ export async function prepareTurn(
   const gate = await resolveModeAndGate(turn);
   if (gate.blocked) return { blocked: true, reason: gate.reason };
   const { mode, normalizedUserInput } = gate;
+
+  // Dispatch CC/Codex UserPromptSubmit lifecycle hooks before assembling context.
+  const promptHook = await sharedPluginHooksEngine.dispatch(
+    "UserPromptSubmit",
+    { prompt: normalizedUserInput, conversationId: turn.conversationId, mode },
+    turn.runtime,
+  );
+  if (promptHook.blocked) {
+    return { blocked: true, reason: promptHook.reason ?? "chat.streamEnded" };
+  }
 
   const { effectiveHistory, snapshot } = await applyContextBudget(turn, normalizedUserInput);
 
@@ -88,6 +102,7 @@ export async function prepareTurn(
     effectiveHistory,
     activeSkills,
     skillRouting,
+    hookAdditionalContext: promptHook.additionalContext ?? "",
     memory: memory.context,
     knowledge: knowledge.context,
   });
@@ -614,6 +629,7 @@ async function assembleProviderMessages(
     effectiveHistory: MessageRecord[];
     activeSkills: string;
     skillRouting: string;
+    hookAdditionalContext: string;
     memory: string;
     knowledge: string;
   },
@@ -623,14 +639,42 @@ async function assembleProviderMessages(
   const personalization = get().privateSession
     ? ""
     : buildPersonalizationPrompt(await loadPersonalizationPreferences());
+
+  // Progressive skills disclosure index (CC + Codex Agent Skills 1:1).
+  const allSkills = useSkillStore.getState().skills;
+  const progressiveSkillsIndex =
+    parts.mode !== "ask" && allSkills.length > 0 ? formatSkillsForProgressivePrompt(allSkills) : "";
+
+  // Discovered workspace project instructions (AGENTS.md, CLAUDE.md) & enabled plugin rules.
+  const projectRules: string[] = [];
+  const discovered = getDiscoveredWorkspaceContext();
+  if (discovered?.agentsMd) {
+    projectRules.push(
+      `<project_instructions source="AGENTS.md">\n${discovered.agentsMd.slice(0, 4_000)}\n</project_instructions>`,
+    );
+  }
+  if (discovered?.claudeMd) {
+    projectRules.push(
+      `<project_instructions source="CLAUDE.md">\n${discovered.claudeMd.slice(0, 4_000)}\n</project_instructions>`,
+    );
+  }
+  for (const plugin of usePluginStore.getState().plugins) {
+    if (!plugin.enabled || !plugin.rules?.length) continue;
+    const body = plugin.rules.join("\n\n").slice(0, 2_000);
+    projectRules.push(`<plugin_rules plugin="${plugin.id}">\n${body}\n</plugin_rules>`);
+  }
+  const combinedSkillRouting = [parts.skillRouting, progressiveSkillsIndex, ...projectRules]
+    .filter(Boolean)
+    .join("\n\n");
+
   const { systemPrompt } = contextBuilder.buildSystemPrompt({
     modeRules: modeHint(parts.mode),
     ...(parts.mode === "agent" || parts.mode === "goal" || parts.mode === "plan"
       ? { runCapsule: serializeCapsule(buildRunCapsule(parts.effectiveHistory)) }
       : {}),
     activeSkills: parts.activeSkills,
-    skillRouting: parts.skillRouting,
-    memory: parts.memory,
+    skillRouting: combinedSkillRouting,
+    memory: [parts.memory, parts.hookAdditionalContext].filter(Boolean).join("\n\n"),
     ...(parts.knowledge ? { knowledge: parts.knowledge } : {}),
     fileReferences,
     personalization,

@@ -14,9 +14,11 @@ export interface PluginSlashCommand {
   pluginId: string;
   /** Display name of the contributing plugin — shown as the palette source. */
   pluginName: string;
-  /** Command id without the leading slash, e.g. "translate". */
+  /** Command id without the leading slash, e.g. "translate" or "plugin:cmd". */
   id: string;
   description: string;
+  /** Optional argument hint shown beside the command (CC/Codex parity). */
+  argumentHint?: string;
   /** Optional prompt template passed directly to composer without DOM-event race. */
   promptTemplate?: string;
   /** Executed when the user selects the command from the slash palette. */

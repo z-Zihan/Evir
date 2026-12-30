@@ -15,6 +15,7 @@ interface RegisteredMiddleware {
 }
 
 const orderIndex = new Map(HARNESS_MIDDLEWARE_ORDER.map((id, index) => [id, index]));
+const protectedIds = new Set<HarnessMiddlewareId>(["tool-policy"]);
 
 export class HarnessMiddlewareRegistry implements HarnessMiddlewareRegistryPort {
   private readonly entries = new Map<HarnessMiddlewareId, RegisteredMiddleware>();
@@ -70,8 +71,17 @@ export class HarnessMiddlewareRegistry implements HarnessMiddlewareRegistryPort 
   }
 
   private validateRegistration(middleware: HarnessMiddleware, ownerId: string): void {
-    if (!orderIndex.has(middleware.id))
+    const isExternalPluginOwner = ownerId.startsWith("plugin:");
+    const isExternalPluginMiddleware =
+      middleware.id.startsWith("plugin:") && middleware.id.length > 7 && !/\s/.test(middleware.id);
+    if (isExternalPluginOwner && (!isExternalPluginMiddleware || protectedIds.has(middleware.id))) {
+      throw new Error(
+        `Plugin owner cannot register protected or built-in harness middleware: ${middleware.id}`,
+      );
+    }
+    if (!orderIndex.has(middleware.id) && !isExternalPluginMiddleware) {
       throw new Error(`Unknown harness middleware: ${middleware.id}`);
+    }
     if (!middleware.version.trim())
       throw new Error(`Harness middleware has no version: ${middleware.id}`);
     if (!ownerId.trim()) throw new Error(`Harness middleware has no owner: ${middleware.id}`);

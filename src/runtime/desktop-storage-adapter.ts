@@ -12,6 +12,45 @@ import type {
 } from "./workspace-storage-port";
 import { ipcRetryStore } from "./ipc-retry-store";
 
+export interface DesktopInspectedSkill {
+  id: string;
+  skillMd: string;
+  manifestJson: string | null;
+  assets: string[];
+  truncated: boolean;
+}
+
+export interface DesktopInspectedTextFile {
+  id: string;
+  relativePath: string;
+  content: string;
+  truncated: boolean;
+}
+
+export interface InspectedPluginPackage {
+  format: "claude-plugin" | "codex-plugin" | "evir-v1";
+  manifestPath: string;
+  rawJson: string;
+  skillFiles: DesktopInspectedSkill[];
+  commandFiles: DesktopInspectedTextFile[];
+  agentFiles: DesktopInspectedTextFile[];
+  ruleFiles: DesktopInspectedTextFile[];
+  hooksJson: string | null;
+  mcpJson: string | null;
+  lspJson: string | null;
+  settingsJson: string | null;
+}
+
+export interface WorkspaceDiscovery {
+  skills: DesktopInspectedSkill[];
+  commands: DesktopInspectedTextFile[];
+  agents: DesktopInspectedTextFile[];
+  agentsMd: string | null;
+  claudeMd: string | null;
+  mcpJson: string | null;
+  marketplaceJson: string | null;
+}
+
 export interface DesktopStorageScope {
   root?: string | null;
   permissionContext?: PermissionContext | null;
@@ -41,6 +80,19 @@ export interface DesktopStorageAdapter {
   gitUnstage?(path: string, files: string[]): Promise<void>;
   gitCommit?(path: string, message: string): Promise<string>;
   gitDiscardFile?(path: string, file: string): Promise<void>;
+  pluginInspectPackage?(folder: string): Promise<InspectedPluginPackage>;
+  pluginInstallPackage?(folder: string, pluginId: string, version: string): Promise<string>;
+  pluginInstallGit?(params: {
+    url: string;
+    pluginId: string;
+    version: string;
+    gitRef?: string;
+    subdir?: string;
+  }): Promise<string>;
+  pluginReadAsset?(cachePath: string, relativePath: string): Promise<string>;
+  pluginRemoveCache?(cachePath: string): Promise<void>;
+  pluginScanWorkspace?(workspaceRoot: string): Promise<WorkspaceDiscovery>;
+  pluginFetchMarketplace?(source: string): Promise<string>;
   query(sql: string, params: unknown[]): Promise<Record<string, unknown>[]>;
   update(sql: string, params: unknown[]): Promise<number>;
   keychainSet(key: string, value: string): Promise<void>;
@@ -458,6 +510,22 @@ function createDesktopStorage(scope?: DesktopStorageScope): DesktopStorageAdapte
       invoke("git_commit", { path, message, workspaceRoot: rootForPath(path, scope) }),
     gitDiscardFile: (path, file) =>
       invoke("git_discard_file", { path, file, workspaceRoot: rootForPath(path, scope) }),
+    pluginInspectPackage: (folder) => invoke("plugin_inspect_package", { folder }),
+    pluginInstallPackage: (folder, pluginId, version) =>
+      invoke("plugin_install_package", { folder, pluginId, version }),
+    pluginInstallGit: ({ url, pluginId, version, gitRef, subdir }) =>
+      invoke("plugin_install_git", {
+        url,
+        gitRef: gitRef ?? null,
+        subdir: subdir ?? null,
+        pluginId,
+        version,
+      }),
+    pluginReadAsset: (cachePath, relativePath) =>
+      invoke("plugin_read_asset", { cachePath, relativePath }),
+    pluginRemoveCache: (cachePath) => invoke("plugin_remove_cache", { cachePath }),
+    pluginScanWorkspace: (workspaceRoot) => invoke("plugin_scan_workspace", { workspaceRoot }),
+    pluginFetchMarketplace: (source) => invoke("plugin_fetch_marketplace", { source }),
     writeFile: (path, content) =>
       invoke("fs_write_file", { path, content, workspaceRoot: rootForPath(path, scope) }),
     listDir: (path, corr) =>

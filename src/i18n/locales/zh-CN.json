@@ -1203,10 +1203,10 @@
     "switchingVeilHint": "正在停止当前档案的活动任务并载入目标档案。"
   },
   "plugins": {
-    "eyebrow": "本地能力包",
-    "pageDescription": "插件以声明式 manifest 打包斜杠命令、技能与设置项，从本地文件夹安装。不执行代码、没有应用市场——一切只保存在本设备，且仅属于当前用户。",
+    "eyebrow": "扩展与插件（CC · Codex · Skills）",
+    "pageDescription": "1:1 原生兼容 Claude Code (.claude-plugin)、OpenAI Codex (.codex-plugin)、Agent Skills 与 Evir v1 插件——支持技能、命令、自定义子代理、生命周期 Hooks、内置 MCP 服务器、LSP、配置项、Git 安装与 Marketplace。",
     "installTitle": "安装",
-    "installDescription": "选择包含合法 manifest.json 的文件夹。安装前会展示贡献内容与权限。",
+    "installDescription": "选择包含 .claude-plugin/plugin.json、.codex-plugin/plugin.json 或 Evir manifest.json 的文件夹，安装前会审查其贡献内容与权限。",
     "installFromFolder": "从文件夹安装",
     "desktopOnly": "安装插件需要桌面版。",
     "installedTitle": "已安装插件",
@@ -1222,12 +1222,18 @@
     "confirmInstall": "安装插件",
     "permissionsTitle": "权限",
     "noNewPermissions": "与已安装版本相比没有新增权限。",
-    "permissionsFootnote": "插件不能执行代码、访问 shell 或在运行时读取文件。所有贡献均为纯声明式。",
+    "permissionsFootnote": "Hooks、内置 MCP 服务与命令脚本均受 Evir 权限配置约束，并在「运行态」面板中记录审计日志。",
     "sourceLabel": "来源",
     "permission": {
       "slash-commands": "贡献斜杠命令",
-      "skills": "贡献技能",
-      "settings": "自有设置开关"
+      "skills": "贡献 Agent Skills",
+      "settings": "自有 userConfig 配置项",
+      "hooks": "执行生命周期 Hooks（PreToolUse、PostToolUse 等）",
+      "mcp-servers": "启用内置 MCP 服务器（.mcp.json）",
+      "subagents": "提供自定义子代理（agents/*.md）",
+      "lsp-servers": "声明 LSP 语言服务器（.lsp.json）",
+      "connectors": "声明外部连接器 / 应用",
+      "rules": "向 Agent 上下文注入插件规则"
     },
     "deleteTitle": "卸载此插件？",
     "deleteDescription": "将移除 {{name}} 及其为当前用户贡献的命令、技能与设置。",
@@ -1240,7 +1246,58 @@
     "newHighRiskSkills": "新增高风险 Skill（需重新确认）：{{ids}}",
     "skillsTruncated": "以下 Skill 内容超过 60000 字节上限，已截断：{{ids}}",
     "skillIdCollision": "Skill id 与清单内声明冲突",
-    "tooManySkills": "Skill 数量超过 20 上限"
+    "tooManySkills": "Skill 数量超过 20 上限",
+    "scope": "作用域",
+    "scopes": {
+      "managed": "托管 (Managed)",
+      "local": "本地 (Local)",
+      "project": "项目 (Project)",
+      "user": "用户 (User)"
+    },
+    "tabs": {
+      "installed": "已安装",
+      "install": "安装与工作区",
+      "marketplace": "Marketplace",
+      "runtime": "运行态"
+    },
+    "gitInstallTitle": "从 Git / GitHub 安装",
+    "gitInstallDescription": "支持 owner/repo 简写、HTTPS 或 SSH git@ 地址，克隆并安装到本地版本化缓存。",
+    "gitUrlPlaceholder": "owner/repo 或 https://github.com/org/plugin.git",
+    "gitRefPlaceholder": "分支 / 标签",
+    "gitSubdirPlaceholder": "子目录（可选）",
+    "gitInstallButton": "克隆并安装",
+    "marketplace": {
+      "addSourceTitle": "添加 Marketplace 目录源",
+      "addSourceDescription": "注册包含 .claude-plugin/marketplace.json 的本地路径或 HTTPS 地址。",
+      "sourcePlaceholder": "/path/to/marketplace 或 https://.../marketplace.json",
+      "add": "添加目录源",
+      "filterPlaceholder": "按名称或分类筛选插件...",
+      "catalogCount": "{{count}} 个目录源",
+      "empty": "尚未注册 Marketplace 目录源。可在上方添加本地目录 / HTTPS 地址，或扫描含 marketplace.json 的工作区。",
+      "refresh": "同步目录",
+      "remove": "移除目录源",
+      "installed": "已安装",
+      "install": "安装",
+      "added": "已添加目录源 {{name}}（共 {{count}} 个插件）"
+    },
+    "runtime": {
+      "workspaceDiscoveryTitle": "工作区自动发现",
+      "workspaceDiscoveryDescription": "自动发现当前项目中的 .agents/skills、.claude/、.codex/、.evir/、AGENTS.md、CLAUDE.md 与 .mcp.json。",
+      "scanWorkspace": "扫描工作区",
+      "workspaceScanned": "工作区扫描完成：{{skills}} 个 Skills，{{commands}} 个命令，{{agents}} 个子代理",
+      "skillsCount": "{{count}} 个 Skills",
+      "commandsCount": "{{count}} 个命令",
+      "agentsCount": "{{count}} 个子代理",
+      "hooksTitle": "生效中的生命周期 Hooks（{{count}}）",
+      "hooksEmpty": "当前没有生效中的生命周期 Hook。",
+      "recentHookAudit": "最近 Hook 审计日志",
+      "hookBadge": "{{count}} 个 Hook",
+      "subagentsTitle": "自定义子代理（{{count}}）",
+      "commandsTitle": "斜杠命令（{{count}}）",
+      "mcpTitle": "内置 MCP 服务器（{{count}}）",
+      "lspTitle": "LSP 服务器（{{count}}）",
+      "none": "暂无"
+    }
   },
   "trace": {
     "details": "运行详情",

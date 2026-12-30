@@ -18,7 +18,8 @@ export type HarnessMiddlewareId =
   | "loop-detection"
   | "checkpoint"
   | "verification"
-  | "observability";
+  | "observability"
+  | `plugin:${string}`;
 
 export const HARNESS_MIDDLEWARE_ORDER: readonly HarnessMiddlewareId[] = [
   "input-normalization",

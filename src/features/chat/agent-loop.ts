@@ -20,6 +20,8 @@ import type { InteractionMode } from "../../core/providers/tool-registry";
 import type { StreamResult } from "./chat-stream";
 import { emitWorkspaceToolEvent } from "../workspace/workspace-events";
 import { activeTraceFor } from "../tracing/trace-recorder";
+import { listActivePluginAgents } from "../plugins/plugin-runtime-bridge";
+import { sharedPluginHooksEngine } from "../../core/plugins/hooks-engine";
 import {
   buildPendingApproval,
   detectPostExecuteLoop,
@@ -389,6 +391,13 @@ async function runAgentLoopBound(
         allowedToolIds,
         blocked: false,
       });
+      if (status === "completed") {
+        await sharedPluginHooksEngine.dispatch(
+          "Stop",
+          { conversationId: options.conversationId, runId: agentRun.id, turns: turns.length },
+          runtime,
+        );
+      }
       await harness.dispatch({
         type: "run-lifecycle",
         conversationId: options.conversationId,
@@ -472,7 +481,13 @@ async function runAgentLoopBound(
 
 function createInlineSubagentRunner(parentOptions: AgentLoopOptions, parentRun: AgentRunContext) {
   return async (request: SubagentRequest, parentRuntime: EvirRuntime, signal?: AbortSignal) => {
-    const childMode = request.role === "explorer" ? "plan" : "agent";
+    const customAgent = listActivePluginAgents().find(
+      (agent) =>
+        agent.name.toLowerCase() === request.role.toLowerCase() ||
+        agent.id.toLowerCase() === request.role.toLowerCase(),
+    );
+    const isReadOnly = customAgent?.readOnly === true || request.role === "explorer";
+    const childMode: Exclude<InteractionMode, "goal"> = isReadOnly ? "plan" : "agent";
     const parentTools = parentRuntime.toolRegistry?.list() ?? [];
     const filteredTools =
       childMode === "plan"
@@ -522,18 +537,18 @@ function createInlineSubagentRunner(parentOptions: AgentLoopOptions, parentRun: 
       ...(scopedStorage ? { storage: scopedStorage } : {}),
     };
 
+    const baseSystemPrompt = customAgent
+      ? `<custom_subagent name="${customAgent.name}" plugin="${customAgent.pluginId}">\n${customAgent.prompt}\n</custom_subagent>`
+      : isReadOnly
+        ? "You are a read-only explorer subagent. Investigate accurately and return a concise, evidence-backed summary with exact file paths and line numbers."
+        : "You are a focused worker subagent. Complete ONLY the delegated task cleanly, verify your changes, and return a concise summary of modified files and verification outcomes.";
+
     const childResult = await runAgentLoop({
       provider: parentOptions.provider,
       conversationId: parentOptions.conversationId,
       messages: [
         ...parentOptions.messages.filter(({ role }) => role === "system"),
-        {
-          role: "system",
-          content:
-            request.role === "explorer"
-              ? "You are a read-only explorer subagent. Investigate accurately and return a concise, evidence-backed summary with exact file paths and line numbers."
-              : "You are a focused worker subagent. Complete ONLY the delegated task cleanly, verify your changes, and return a concise summary of modified files and verification outcomes.",
-        },
+        { role: "system", content: baseSystemPrompt },
         { role: "user", content: request.prompt },
       ],
       runtime: childRuntime,
