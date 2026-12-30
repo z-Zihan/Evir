@@ -29,6 +29,8 @@ export type EntityName =
   | "knowledge_sources"
   | "knowledge_documents"
   | "knowledge_chunks"
+  | "automations"
+  | "review_items"
   | "settings";
 
 export interface StoragePort {

@@ -139,12 +139,26 @@ export class SkillStore {
   async reload(): Promise<void> {
     const enabled = this.enabledIds();
     const home = process.env.HOME ?? "";
+    const workspaceSkillDirs = (vscode.workspace.workspaceFolders ?? [])
+      .filter((f) => f.uri.scheme === "file")
+      .flatMap((f) => [
+        loadDir(path.join(f.uri.fsPath, ".evir", "skills"), "project", true),
+        loadDir(path.join(f.uri.fsPath, ".agents", "skills"), "project", true),
+        loadDir(path.join(f.uri.fsPath, ".claude", "skills"), "project", true),
+        loadDir(path.join(f.uri.fsPath, ".codex", "skills"), "project", true),
+      ]);
+    const userSkillDirs = home
+      ? [
+          loadDir(path.join(home, ".evir", "skills"), "user", true),
+          loadDir(path.join(home, ".agents", "skills"), "user", true),
+          loadDir(path.join(home, ".claude", "skills"), "user", true),
+          loadDir(path.join(home, ".codex", "skills"), "user", true),
+        ]
+      : [];
     const groups = await Promise.all([
       loadDir(this.builtinRoot, "builtin", false),
-      ...(vscode.workspace.workspaceFolders ?? [])
-        .filter((f) => f.uri.scheme === "file")
-        .map((f) => loadDir(path.join(f.uri.fsPath, ".evir", "skills"), "project", true)),
-      home ? loadDir(path.join(home, ".evir", "skills"), "user", true) : Promise.resolve([]),
+      ...workspaceSkillDirs,
+      ...userSkillDirs,
     ]);
     const seen = new Set<string>();
     const merged: SkillRecord[] = [];
@@ -197,4 +211,21 @@ export class SkillStore {
       ...parts,
     ].join("\n\n");
   }
+}
+
+/** Load workspace `AGENTS.md` / `CLAUDE.md` project instructions (bounded at 6,000 chars). */
+export async function loadWorkspaceProjectInstructions(): Promise<string | undefined> {
+  const folders = (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file");
+  const sections: string[] = [];
+  for (const folder of folders) {
+    for (const file of ["AGENTS.md", "CLAUDE.md"] as const) {
+      try {
+        const text = (await fs.readFile(path.join(folder.uri.fsPath, file), "utf8")).trim();
+        if (text) sections.push(`## Workspace ${file}\n\n${text.slice(0, 6_000)}`);
+      } catch {
+        // Optional project instruction file not present.
+      }
+    }
+  }
+  return sections.length > 0 ? sections.join("\n\n") : undefined;
 }

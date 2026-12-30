@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, FolderPlus, MessageSquarePlus, Search, Settings2, X } from "lucide-react";
+import {
+  ChevronRight,
+  Clock,
+  FolderPlus,
+  Inbox,
+  MessageSquarePlus,
+  Search,
+  Settings2,
+  X,
+} from "lucide-react";
 import { Button, Input, Tip } from "../components/ui";
 import type { PersonalizationPreferences } from "../core/personalization/types";
 import { isMac } from "../core/shortcuts/platform";
 import type { ProjectRecord } from "../core/storage/db";
 import { useChatStore } from "../features/chat/chat-store";
 import { useProjectStore } from "../features/projects/project-store";
+import { useReviewInboxStore } from "../features/review/review-comments-store";
 import { useScrollNewProjectIntoView } from "./useScrollNewProjectIntoView";
 import { useProviderStore } from "../features/provider/provider-store";
 import { activeProfileOrDefault, useProfileStore } from "../features/profiles/profile-service";
@@ -23,6 +33,8 @@ interface SidebarProps {
   onOpenSettings: (tab?: SettingsTab) => void;
   onNewConversation: () => void;
   onClose: () => void;
+  onOpenReviewInbox?: () => void;
+  onOpenAutomations?: () => void;
 }
 
 const EXPANDED_KEY = "evir-sidebar-expanded-projects";
@@ -38,8 +50,17 @@ function readExpanded(): Set<string> {
   }
 }
 
-export function Sidebar({ onOpenSettings, onNewConversation, onClose }: SidebarProps) {
+export function Sidebar({
+  onOpenSettings,
+  onNewConversation,
+  onClose,
+  onOpenReviewInbox,
+  onOpenAutomations,
+}: SidebarProps) {
   const { t } = useTranslation();
+  const pendingReviewCount = useReviewInboxStore(
+    (state) => state.dbItems.filter((i) => i.status === "pending").length,
+  );
   // Field selectors keep the sidebar out of per-frame streaming re-renders;
   // only conversation/project list changes repaint it.
   const conversations = useChatStore((state) => state.conversations);
@@ -294,6 +315,38 @@ export function Sidebar({ onOpenSettings, onNewConversation, onClose }: SidebarP
             </Button>
           )}
         </div>
+
+        {getRuntime().target === "desktop" && (onOpenReviewInbox || onOpenAutomations) && (
+          <div className="grid shrink-0 grid-cols-2 gap-1 px-0.5">
+            {onOpenReviewInbox && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 justify-start gap-1.5 px-2 text-[11.5px] text-muted hover:text-foreground"
+                onClick={onOpenReviewInbox}
+              >
+                <Inbox size={13} className="shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate">{t("reviewInbox.topbarLabel")}</span>
+                {pendingReviewCount > 0 && (
+                  <span className="ml-auto rounded-full bg-warning/20 px-1.5 text-[10px] font-semibold text-warning">
+                    {pendingReviewCount}
+                  </span>
+                )}
+              </Button>
+            )}
+            {onOpenAutomations && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 justify-start gap-1.5 px-2 text-[11.5px] text-muted hover:text-foreground"
+                onClick={onOpenAutomations}
+              >
+                <Clock size={13} className="shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate">{t("sidebar.automations")}</span>
+              </Button>
+            )}
+          </div>
+        )}
 
         <div className="sidebar-scroll flex min-h-0 flex-1 flex-col overflow-hidden">
           {getRuntime().target === "desktop" && (

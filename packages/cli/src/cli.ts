@@ -6,6 +6,11 @@ import { z } from "zod";
 import { parseArguments } from "./arguments";
 import { requestApproval } from "./approval";
 import { envelopeEvent, runAgent, type AgentEvent } from "./agent";
+import {
+  buildCliExtensionSystemSupplement,
+  discoverWorkspaceExtensions,
+  resolveCliSlashPrompt,
+} from "./workspace-extensions";
 import { formatConfigError } from "./config-errors";
 import {
   confirmConfigureSummary,
@@ -235,11 +240,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       stderr.write(
         `${fill(strings.agentWorkspace, { workspace })}\n${fill(strings.agentDisclosure, { host: new URL(config.baseUrl).host })}\n`,
       );
+      const extensions = await discoverWorkspaceExtensions(workspace);
+      const resolved = resolveCliSlashPrompt(prompt, extensions);
+      const supplement = buildCliExtensionSystemSupplement(extensions);
+      const effectivePrompt = supplement
+        ? `${resolved.prompt}\n\n---\n${supplement}`
+        : resolved.prompt;
       let completedEvent: Extract<AgentEvent, { type: "completed" }> | undefined;
       const result = await runAgent({
         config,
         apiKey,
-        prompt,
+        prompt: effectivePrompt,
         workspace,
         signal: controller.signal,
         onDelta: (text) => stdout.write(text),

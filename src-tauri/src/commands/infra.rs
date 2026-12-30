@@ -54,6 +54,8 @@ const STRUCTURED_ENTITIES: &[&str] = &[
     "knowledge_sources",
     "knowledge_documents",
     "knowledge_chunks",
+    "automations",
+    "review_items",
     "settings",
 ];
 

@@ -44,7 +44,8 @@
     "statusWaitingUser": "需要输入",
     "statusFailed": "失败",
     "statusUnread": "新结果",
-    "statusStopped": "已停止"
+    "statusStopped": "已停止",
+    "automations": "自动化"
   },
   "confirmation": {
     "deleteTitle": "确认删除？",
@@ -1657,5 +1658,98 @@
     "connectFailed": "连接失败——请检查 Key 后重试。",
     "folder-missing": "无法打开该文件夹。",
     "not-desktop": "打开文件夹需要桌面版。"
+  },
+  "automations": {
+    "eyebrow": "定时 Worktree 自动化任务",
+    "pageDescription": "按本地计划自动在隔离 Git Worktree 中执行周期任务，并完整留存 Diff、执行输出与启停控制。",
+    "newAutomation": "新建自动化任务",
+    "createTitle": "新建定时自动化任务",
+    "editTitle": "编辑自动化任务",
+    "empty": "还没有配置自动化任务。新建一个，让 Evir 按计划在隔离 Git Worktree 中自动执行巡检、依赖检查或夜间整理。",
+    "runNow": "立即运行",
+    "running": "运行中…",
+    "runTriggered": "自动化任务「{{name}}」已启动",
+    "lastRun": "上次运行：{{time}}",
+    "neverRun": "尚未运行",
+    "deleteTitle": "删除此自动化任务？",
+    "deleteDescription": "将删除「{{name}}」并停止后续定时触发，已有的 Review Inbox 记录会被保留。",
+    "deleted": "已删除自动化任务「{{name}}」",
+    "fields": {
+      "name": "任务名称",
+      "namePlaceholder": "每日夜间安全审计",
+      "project": "目标项目",
+      "selectProject": "选择一个项目…",
+      "noProjects": "请先在侧边栏添加一个项目。",
+      "schedule": "触发计划",
+      "interval": "每隔 N 分钟",
+      "daily": "每天定时",
+      "weekdays": "工作日（周一至周五）",
+      "weekly": "每周定时",
+      "customCron": "自定义 5 段 Cron",
+      "time": "时间",
+      "dayOfWeek": "星期几",
+      "minutes": "分钟数（1–10080）",
+      "cronExpr": "Cron 表达式",
+      "cronPreview": "计划表达式：{{expr}}",
+      "isolation": "运行环境",
+      "worktreeRecommended": "隔离 Git Worktree（推荐）",
+      "worktreeHint": "每次运行自动创建独立临时分支，不干扰主工作区中的并行开发。",
+      "approvalPolicy": "运行策略",
+      "planOnly": "只读规划模式（无人值守安全分析）",
+      "executeInWorktree": "在 Worktree 内自动执行",
+      "prompt": "任务指令（Prompt）",
+      "promptPlaceholder": "描述你希望 Evir 按计划周期性完成的任务…"
+    },
+    "days": {
+      "sun": "周日",
+      "mon": "周一",
+      "tue": "周二",
+      "wed": "周三",
+      "thu": "周四",
+      "fri": "周五",
+      "sat": "周六"
+    },
+    "errors": {
+      "invalidCron": "Cron 必须包含 5 段（分 时 日 月 周）。",
+      "noProject": "请选择一个有效的目标项目。"
+    }
+  },
+  "reviewInbox": {
+    "eyebrow": "Worktree 运行结果、自动化 Diff 与待审批操作",
+    "topbarLabel": "收件箱",
+    "title": "Review Inbox",
+    "refresh": "刷新",
+    "empty": "暂无待审查项。隔离 Worktree 运行完成的任务、定时自动化产出与待审批操作将统一汇总到这里。",
+    "scopeFilter": "筛选范围",
+    "allScopes": "全部会话与项目",
+    "fileCount": "{{count}} 个文件",
+    "expandDiff": "查看 Diff",
+    "approve": "批准",
+    "reject": "拒绝",
+    "requestChanges": "提出修改意见",
+    "approveMerge": "批准并合并",
+    "inspectThread": "定位会话",
+    "discardWorktree": "丢弃 Worktree",
+    "statusPending": "{{count}} 待处理",
+    "statusResolved": "{{count}} 已处理",
+    "feedbackTitle": "对「{{title}}」提出修改意见",
+    "feedbackPlaceholder": "说明需要调整的地方，将自动发送回对应会话继续修改…",
+    "sendFeedback": "发送到会话",
+    "deleteItem": "删除",
+    "approvedToast": "已批准「{{title}}」",
+    "mergedToast": "已合并 Worktree 并完成审查「{{title}}」",
+    "rejectedToast": "已拒绝「{{title}}」",
+    "discardedToast": "已清理 Worktree",
+    "origin": {
+      "worktree_run": "Worktree 任务",
+      "automation": "定时自动化",
+      "approval": "待审批"
+    },
+    "status": {
+      "pending": "待审查",
+      "changes_requested": "已要求修改",
+      "approved": "已批准 / 已合并",
+      "rejected": "已拒绝"
+    }
   }
 }

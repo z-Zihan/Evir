@@ -117,17 +117,18 @@ export async function runAgent(options: {
     }
     options.onEvent?.(event);
   };
+  const baseSystemLines = [
+    "You are Evir's CLI workspace agent.",
+    `Authorized workspace: ${options.workspace}`,
+    "Read relevant files before changing them.",
+    "Use only relative workspace paths.",
+    "Run an appropriate test, check, or build before claiming completion.",
+    "Do not claim success when a tool fails or verification is missing.",
+  ];
   const messages: AgentMessage[] = [
     {
       role: "system",
-      content: [
-        "You are Evir's CLI workspace agent.",
-        `Authorized workspace: ${options.workspace}`,
-        "Read relevant files before changing them.",
-        "Use only relative workspace paths.",
-        "Run an appropriate test, check, or build before claiming completion.",
-        "Do not claim success when a tool fails or verification is missing.",
-      ].join("\n"),
+      content: baseSystemLines.join("\n"),
     },
     { role: "user", content: options.prompt },
   ];

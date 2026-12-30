@@ -7,6 +7,12 @@ import { ChatView } from "./ChatView";
 const SettingsModal = lazy(() =>
   import("./SettingsModal").then((m) => ({ default: m.SettingsModal })),
 );
+const AutomationsModal = lazy(() =>
+  import("./AutomationsModal").then((m) => ({ default: m.AutomationsModal })),
+);
+const ReviewInboxModal = lazy(() =>
+  import("./ReviewInboxModal").then((m) => ({ default: m.ReviewInboxModal })),
+);
 import type { SettingsTab } from "./SettingsModal";
 import { useShortcuts } from "./useShortcuts";
 import { ShortcutHelpOverlay } from "./ShortcutHelpOverlay";
@@ -58,6 +64,8 @@ export function App() {
   // the dialog can finish closing and restore focus to its trigger.
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+  const [automationsOpen, setAutomationsOpen] = useState(false);
+  const [reviewInboxOpen, setReviewInboxOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(
     () => typeof window === "undefined" || window.innerWidth > 820,
   );
@@ -148,6 +156,22 @@ export function App() {
       await Promise.all([loadProviders(), loadConversations(), loadUsageRecords(), loadProjects()]);
       const { usePluginStore } = await import("../features/plugins/plugin-store");
       await usePluginStore.getState().load();
+      const [
+        { useReviewInboxStore },
+        { startWorktreeReviewInboxBridge },
+        { ensureAutomationSchedulerStarted },
+        { executeAutomationTask },
+      ] = await Promise.all([
+        import("../features/review/review-comments-store"),
+        import("../features/automations/worktree-review-bridge"),
+        import("../features/automations/automations-store"),
+        import("../features/automations/automation-runner"),
+      ]);
+      startWorktreeReviewInboxBridge();
+      await useReviewInboxStore.getState().refresh();
+      await ensureAutomationSchedulerStarted({
+        executeScheduledAutomation: executeAutomationTask,
+      });
       const detected = await findUnfinishedRuns();
       if (detected.length > 0) {
         logger.info("runtime", "run.recovery-detected", {
@@ -232,11 +256,24 @@ export function App() {
     `app-shell${sidebarVisible ? " sidebar-visible" : ""}` +
     `${workspaceOpen ? " workspace-visible" : ""}`;
 
+  useEffect(() => {
+    const onComposerInsert = (event: Event) => {
+      const text = (event as CustomEvent<{ text?: string }>).detail?.text ?? "";
+      if (!text) return;
+      setMessageInput((current) => (current ? `${current}\n${text}` : text));
+      window.dispatchEvent(new Event("evir:focus-composer"));
+    };
+    window.addEventListener("evir:composer-insert", onComposerInsert);
+    return () => window.removeEventListener("evir:composer-insert", onComposerInsert);
+  }, []);
+
   const sidebar = (
     <Sidebar
       onOpenSettings={openSettings}
       onNewConversation={handleNewConversation}
       onClose={() => setSidebarVisible(false)}
+      onOpenReviewInbox={() => setReviewInboxOpen(true)}
+      onOpenAutomations={() => setAutomationsOpen(true)}
     />
   );
 
@@ -324,6 +361,22 @@ export function App() {
               open={settingsOpen}
               initialTab={settingsTab}
               onClose={() => setSettingsOpen(false)}
+            />
+          </Suspense>
+        )}
+        {automationsOpen && (
+          <Suspense fallback={null}>
+            <AutomationsModal open={automationsOpen} onOpenChange={setAutomationsOpen} />
+          </Suspense>
+        )}
+        {reviewInboxOpen && (
+          <Suspense fallback={null}>
+            <ReviewInboxModal
+              open={reviewInboxOpen}
+              onOpenChange={setReviewInboxOpen}
+              onInjectDraftToComposer={(text) => {
+                window.dispatchEvent(new CustomEvent("evir:composer-insert", { detail: { text } }));
+              }}
             />
           </Suspense>
         )}

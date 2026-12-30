@@ -44,7 +44,8 @@
     "statusWaitingUser": "Needs input",
     "statusFailed": "Failed",
     "statusUnread": "New result",
-    "statusStopped": "Stopped"
+    "statusStopped": "Stopped",
+    "automations": "Automations"
   },
   "confirmation": {
     "deleteTitle": "Delete this item?",
@@ -1658,5 +1659,98 @@
     "connectFailed": "Could not connect — check the key and try again.",
     "folder-missing": "That folder could not be opened.",
     "not-desktop": "Opening folders requires the desktop app."
+  },
+  "automations": {
+    "eyebrow": "Scheduled Worktree Agent Tasks",
+    "pageDescription": "Run recurring prompts automatically on local schedules inside isolated Git worktrees, with results, diffs, stdout, and pause/resume controls.",
+    "newAutomation": "New Automation",
+    "createTitle": "Create Scheduled Automation",
+    "editTitle": "Edit Automation",
+    "empty": "No automations configured yet. Create one to run recurring audits, dependency checks, or nightly triage in isolated Git worktrees.",
+    "runNow": "Run Now",
+    "running": "Running…",
+    "runTriggered": "Automation \"{{name}}\" started",
+    "lastRun": "Last run: {{time}}",
+    "neverRun": "Never run",
+    "deleteTitle": "Delete automation?",
+    "deleteDescription": "Delete \"{{name}}\" and stop future scheduled runs. Existing Review Inbox items are preserved.",
+    "deleted": "Deleted automation \"{{name}}\"",
+    "fields": {
+      "name": "Name",
+      "namePlaceholder": "Nightly security audit",
+      "project": "Target Project",
+      "selectProject": "Select a project…",
+      "noProjects": "Add a project in the sidebar first.",
+      "schedule": "Schedule",
+      "interval": "Every N minutes",
+      "daily": "Daily at time",
+      "weekdays": "Monday – Friday",
+      "weekly": "Weekly on day",
+      "customCron": "Custom 5-field cron",
+      "time": "Time",
+      "dayOfWeek": "Day of week",
+      "minutes": "Minutes (1–10080)",
+      "cronExpr": "Cron expression",
+      "cronPreview": "Next schedule: {{expr}}",
+      "isolation": "Execution Environment",
+      "worktreeRecommended": "Isolated Git Worktree (Recommended)",
+      "worktreeHint": "Creates a clean temporary branch per run so concurrent work on the main checkout is never disturbed.",
+      "approvalPolicy": "Run Policy",
+      "planOnly": "Plan Only (unattended read-only analysis)",
+      "executeInWorktree": "Execute inside Worktree",
+      "prompt": "Prompt",
+      "promptPlaceholder": "Describe the recurring task for Evir to perform on schedule…"
+    },
+    "days": {
+      "sun": "Sunday",
+      "mon": "Monday",
+      "tue": "Tuesday",
+      "wed": "Wednesday",
+      "thu": "Thursday",
+      "fri": "Friday",
+      "sat": "Saturday"
+    },
+    "errors": {
+      "invalidCron": "Cron must have 5 fields (minute hour dom month dow).",
+      "noProject": "Please select a valid target project."
+    }
+  },
+  "reviewInbox": {
+    "eyebrow": "Worktree Runs, Automation Diffs & Live Approvals",
+    "topbarLabel": "Inbox",
+    "title": "Review Inbox",
+    "refresh": "Refresh",
+    "empty": "No items waiting for review. Completed Worktree runs, scheduled Automations, and inline approval requests will appear here.",
+    "scopeFilter": "Scope",
+    "allScopes": "All Threads & Projects",
+    "fileCount": "{{count}} files",
+    "expandDiff": "View Diff",
+    "approve": "Approve",
+    "reject": "Reject",
+    "requestChanges": "Request Changes",
+    "approveMerge": "Approve & Merge",
+    "inspectThread": "Open Thread",
+    "discardWorktree": "Discard Worktree",
+    "statusPending": "{{count}} pending",
+    "statusResolved": "{{count}} resolved",
+    "feedbackTitle": "Request changes on {{title}}",
+    "feedbackPlaceholder": "Describe what needs adjustment before merging…",
+    "sendFeedback": "Send to Thread",
+    "deleteItem": "Delete",
+    "approvedToast": "Approved \"{{title}}\"",
+    "mergedToast": "Merged worktree & reviewed \"{{title}}\"",
+    "rejectedToast": "Rejected \"{{title}}\"",
+    "discardedToast": "Worktree cleaned up",
+    "origin": {
+      "worktree_run": "Worktree Run",
+      "automation": "Automation",
+      "approval": "Approval"
+    },
+    "status": {
+      "pending": "Pending Review",
+      "changes_requested": "Changes Requested",
+      "approved": "Approved / Merged",
+      "rejected": "Rejected"
+    }
   }
 }

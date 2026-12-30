@@ -22,6 +22,7 @@
 //! re-exported here: nothing referenced them via `commands::`, and unused
 //! re-exports fail the `-D warnings` gate.
 
+mod automations_cmd;
 mod entities;
 mod filesystem;
 mod fs_search;
@@ -156,4 +157,10 @@ pub(crate) use snapshots::{
     __tauri_command_name_fs_create_snapshot, __tauri_command_name_fs_restore_snapshot,
     __tauri_command_name_fs_seal_snapshot, fs_create_snapshot, fs_restore_snapshot,
     fs_seal_snapshot,
+};
+
+// Scheduled local automations cron ticker.
+pub(crate) use automations_cmd::{
+    __cmd__automations_validate_cron, __tauri_command_name_automations_validate_cron,
+    automations_validate_cron, tick_due_automations,
 };

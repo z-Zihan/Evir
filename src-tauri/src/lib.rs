@@ -112,6 +112,13 @@ pub fn run() {
             app.manage(browser_commands::BrowserAgentState::default());
             app.manage(dev_server::DevServerState::default());
             app.manage(background_tasks::BackgroundTaskRegistry::default());
+            // Background local Automations scheduler (Phase 4): evaluates due
+            // 5-field cron automations every 30s and emits `evir://automation-due`.
+            let scheduler_handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                commands::tick_due_automations(&scheduler_handle);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -131,6 +138,7 @@ pub fn run() {
             commands::plugin_remove_cache,
             commands::plugin_scan_workspace,
             commands::plugin_fetch_marketplace,
+            commands::automations_validate_cron,
             commands::db_query,
             commands::db_update,
             commands::entity_get,

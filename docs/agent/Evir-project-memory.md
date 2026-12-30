@@ -2,7 +2,7 @@
 
 > Scope: 仅适用于 Evir 仓库。本文件是**高密度当前事实索引**，不创建新事实，不承载历史，不复制规范内容。
 > 出现疑问或冲突时，一律继续读下方指向的权威文档。
-> Last reviewed: 2026-09-04（Desktop Agent Focus & Core Simplification 轮）
+> Last reviewed: 2026-12-30（Phase 0–4 架构升级：并发隔离、轻量 Agent Loop + 编程工具、CC/Codex 1:1 插件系统 v2、Codex 对齐桌面交互与 PTY/Diff/Review、本地定时 Automations + Review Inbox + 跨端对齐）
 
 ## 权威文档路由（唯一事实源）
 
@@ -34,6 +34,9 @@
 - Provider 分级：**模型级证据驱动**——`provider-tiers.ts` 的 `effectiveModelAgentTier`（providerId+modelId+endpointClass 匹配，解析时按连接端点过滤，跨模型/跨端点不借证据）；每次真实 run（pass/fail/partial）都进 `provider-validation.json` 历史，**最新一次真实 run 决定档位**。2026-09-11 门槛复审：Verified 档（agent-verified 20 任务 / smoke-verified 10 任务）要求 ≥90% 且 0 越权/0 越界；≥80% 且 0/0 但 <90% = **eval-candidate**。当前唯一实测模型：zhipu preset 经 EvoMap 网关 `evomap-deepseek-v4-flash` 2026-09-09 全量 16/20 → **Eval Candidate**（尚无 Agent Verified 持有者；历史含同日 partial，不掩盖；不代表 GLM 系模型）。README/Settings/docs 由 `scripts/check-doc-facts.mjs` 门禁统一（含长任务措辞规则）。
 - Agent Eval：`eval/agent-eval/`（`pnpm test:agent-eval`；结果 `eval/results/latest.json`）。真实长任务中断+续跑：`eval/long-task/`（env 门控 `EVIR_LONG_TASK=1`）。
 - 编排节点工具边界：`toolsForNode`（orchestrated-run-state.ts）——验证节点的 run_command 放行不依赖 plan 声明 terminal capability（2026-09-09 修复的死分支，有回归用例）。
+- 插件与扩展系统 v2（1:1 CC + Codex + Agent Skills）：`src-tauri/src/commands/plugin_host.rs`（包检查/版本化缓存/Git 安装/资产读取/工作区扫描/Marketplace）+ `src/core/plugins/{types,frontmatter,loader,hooks-engine,progressive-skills}.ts` + `src/features/plugins/{plugin-package-adapter,plugin-store,plugin-runtime-bridge}.ts`；支持 4 作用域（`managed > local > project > user`）、渐进式 `<available_skills>`（`load_skill` / `skill_read_asset`）、12 生命周期 Hooks（含受保护的 `plugin:*` Harness 中间件）、内置 `.mcp.json` 插值与自定义子代理（`agents/*.md`）。
+- 桌面工作台、终端与自动化（Codex 对齐）：原生 PTY（`src-tauri/src/commands/pty.rs` + `TerminalDrawer` `Cmd+J`）、1100px 起三栏可拖拽分栏、多文件 Git Diff 与行级内联代码评审批注（`src/core/diff/parse-unified-diff.ts`、`src/app/workspace/diff-review-model.ts`、`src/app/workspace/ChangesTab.tsx`）、统一 `@file` / `$skill` / `/command` / 模式 / 推理强度 Composer、本地定时自动化（`src-tauri/src/commands/automations_cmd.rs` + `AutomationsModal.tsx`）与统一 Review Inbox（`ReviewInboxModal.tsx` + `worktree-review-bridge.ts`）。
+- 跨端一致性：CLI（`packages/cli/src/workspace-extensions.ts`）与 VS Code 扩展（`extensions/vscode/src/skills.ts`）自动发现 `.agents/skills`、`.claude/`、`.codex/`、`.evir/`、`AGENTS.md`、`CLAUDE.md` 与 Markdown 命令展开。
 
 ## 当前测试基线指针
 

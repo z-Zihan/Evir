@@ -93,6 +93,7 @@ export interface DesktopStorageAdapter {
   pluginRemoveCache?(cachePath: string): Promise<void>;
   pluginScanWorkspace?(workspaceRoot: string): Promise<WorkspaceDiscovery>;
   pluginFetchMarketplace?(source: string): Promise<string>;
+  automationsValidateCron?(cronExpr: string): Promise<boolean>;
   query(sql: string, params: unknown[]): Promise<Record<string, unknown>[]>;
   update(sql: string, params: unknown[]): Promise<number>;
   keychainSet(key: string, value: string): Promise<void>;
@@ -526,6 +527,7 @@ function createDesktopStorage(scope?: DesktopStorageScope): DesktopStorageAdapte
     pluginRemoveCache: (cachePath) => invoke("plugin_remove_cache", { cachePath }),
     pluginScanWorkspace: (workspaceRoot) => invoke("plugin_scan_workspace", { workspaceRoot }),
     pluginFetchMarketplace: (source) => invoke("plugin_fetch_marketplace", { source }),
+    automationsValidateCron: (cronExpr) => invoke("automations_validate_cron", { cronExpr }),
     writeFile: (path, content) =>
       invoke("fs_write_file", { path, content, workspaceRoot: rootForPath(path, scope) }),
     listDir: (path, corr) =>
