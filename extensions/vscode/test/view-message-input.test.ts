@@ -1,6 +1,36 @@
 import { describe, expect, it } from "vitest";
 import { strings } from "../src/localization";
+import { webviewMessageSchema } from "../src/types";
 import { invalidMessageText, settingValue } from "../src/view-message-input";
+
+describe("open-link", () => {
+  it.each(["http://localhost:3000", "https://example.com/a?q=1#b", "HTTPS://example.com"])(
+    "accepts %s",
+    (url) => {
+      const message = { type: "open-link", url };
+      expect(webviewMessageSchema.parse(message)).toEqual(message);
+    },
+  );
+
+  it.each([
+    "file:///example.txt",
+    "javascript:void(0)",
+    "data:text/plain,example",
+    "vscode://example/path",
+    "FiLe:///example.txt",
+    "mailto:user@example.com",
+    "https://",
+  ])("rejects %s before it reaches the external opener", (url) => {
+    expect(webviewMessageSchema.safeParse({ type: "open-link", url }).success).toBe(false);
+  });
+
+  it.each(["en", "zh"] as const)("explains the allowed protocols in %s", (language) => {
+    const text = strings(language);
+    const message = invalidMessageText({ type: "open-link", url: "file:///example.txt" }, text);
+    expect(message).toBe(text.invalidLink);
+    expect(message).toMatch(/HTTP.*HTTPS/);
+  });
+});
 
 describe("invalidMessageText", () => {
   const text = strings("zh");

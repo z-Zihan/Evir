@@ -135,7 +135,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
     level: z.enum(["ask-each", "auto-write", "read-only"]),
   }),
   z.object({ type: z.literal("attach") }),
-  z.object({ type: z.literal("open-link"), url: z.string().url() }),
+  z.object({ type: z.literal("open-link"), url: z.url({ protocol: /^https?$/ }) }),
   z.object({ type: z.literal("set-mode"), mode: z.enum(["ask", "plan", "agent"]) }),
   /** `/help` in the composer: the host lists the slash commands in an information message. */
   z.object({ type: z.literal("show-slash-help") }),
