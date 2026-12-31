@@ -46,6 +46,24 @@ describe("live stream", () => {
     expect(next).toBe(active);
   });
 
+  it("keeps the next reply live if a stopped run's end repeats in the same session", () => {
+    const old = { sessionId: "one", messageId: "current" };
+    const finalSnapshot = liveReducer(active, {
+      type: "stream-delta",
+      ...old,
+      content: "previous reply in full",
+    });
+    const end = { type: "stream-end", ...old, status: "stopped" } as const;
+    const stopped = liveReducer(finalSnapshot, end);
+    const next = { sessionId: "one", messageId: "next" };
+    const started = liveReducer(stopped, { type: "stream-start", ...next });
+    expect(started.streamText).toBe("");
+    const reply = liveReducer(started, { type: "stream-delta", ...next, content: "new reply" });
+    expect(reply.streamText).toBe("new reply");
+    expect(reply.streamId).toBe(next.messageId);
+    expect(liveReducer(reply, end)).toBe(reply);
+  });
+
   it("clears the current reply and approvals but retains activity and notice on error", () => {
     const next = liveReducer(active, { type: "stream-end", messageId: "current", status: "error" });
     expect(next).toStrictEqual({
