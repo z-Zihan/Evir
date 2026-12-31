@@ -193,6 +193,50 @@ it("locks before the first await and settles usage and the transcript before unl
   ]);
 });
 
+it("finishes a stopped stream before accepting a resend in the same conversation", async () => {
+  const retry = { ...ask, text: "try again" };
+  stream.mockImplementationOnce(async (_config, _key, _history, _tools, signal, delta) => {
+    delta("part");
+    await handle(retry);
+    await handle({ type: "stop" });
+    await handle(retry);
+    // A buffered chunk can still arrive while the aborted provider is winding down.
+    delta("partial");
+    return { content: "partial", toolCalls: [], completed: false, stopped: signal.aborted };
+  });
+  await handle(ask);
+  expect(stream).toHaveBeenCalledOnce();
+
+  stream.mockImplementationOnce((_config, _key, _history, _tools, _signal, delta) => {
+    delta("new");
+    return Promise.resolve({
+      content: "new reply",
+      toolCalls: [],
+      completed: true,
+      stopped: false,
+    });
+  });
+  await handle(retry);
+  expect(stream).toHaveBeenCalledTimes(2);
+  const [first, second] = posted.filter((message) => message.type === "stream-start");
+  if (!first?.sessionId || !second) throw new Error("Missing stream starts");
+  expect(second.sessionId).toBe(first.sessionId);
+  expect(second.messageId).not.toBe(first.messageId);
+  const old = { sessionId: first.sessionId, messageId: first.messageId };
+  const current = { sessionId: first.sessionId, messageId: second.messageId };
+  expect(posted.filter((message) => message.type.startsWith("stream-"))).toEqual([
+    first,
+    { type: "stream-delta", ...old, content: "part" },
+    { type: "stream-delta", ...old, content: "partial" },
+    { type: "stream-delta", ...old, content: "partial" },
+    { type: "stream-end", ...old, status: "stopped" },
+    second,
+    { type: "stream-delta", ...current, content: "new" },
+    { type: "stream-delta", ...current, content: "new reply" },
+    { type: "stream-end", ...current, status: "complete" },
+  ]);
+});
+
 it("keeps a partial answer and hides the cancellation error when stopped", async () => {
   stream.mockImplementationOnce((_config, _key, _history, _tools, signal, delta) => {
     delta("kept");
