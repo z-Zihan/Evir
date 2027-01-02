@@ -114,6 +114,7 @@ export const webviewMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("feedback"),
+    requestId: z.string().uuid().optional(),
     title: z.string().min(1).max(120),
     body: z.string().max(10_000),
     includeDiagnostics: z.boolean(),
@@ -278,4 +279,5 @@ export type HostMessage =
     }
   | { type: "open-config"; editId?: string | undefined; profile?: ProviderConfig | undefined }
   | { type: "open-settings" }
+  | { type: "feedback-done"; requestId: string }
   | { type: "feedback-token"; hasToken: boolean };
