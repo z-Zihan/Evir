@@ -46,7 +46,27 @@ export class ViewFeedback {
     });
   }
 
-  async submitFeedback(title: string, feedback: string, includeDiag: boolean): Promise<void> {
+  async submitFeedback(
+    title: string,
+    feedback: string,
+    includeDiag: boolean,
+    requestId?: string,
+  ): Promise<void> {
+    // Finish the submission before waiting for the user to act on the VS Code notification.
+    const issue = await this.sendFeedback(title, feedback, includeDiag).finally(async () => {
+      if (requestId) await this.output.post({ type: "feedback-done", requestId });
+    });
+    if (!issue) return;
+    const text = strings();
+    const action = await vscode.window.showInformationMessage(
+      `${text.feedbackCreated} #${issue.number}`,
+      text.openIssue,
+    );
+    if (action === text.openIssue)
+      await vscode.env.openExternal(vscode.Uri.parse(issueUrlOf(FEEDBACK_REPO, issue.number)));
+  }
+
+  private async sendFeedback(title: string, feedback: string, includeDiag: boolean) {
     const text = strings();
     const cleanTitle = title.trim().slice(0, 120);
     if (!cleanTitle) {
@@ -65,13 +85,7 @@ export class ViewFeedback {
     }
     await this.output.notice("info", text.feedbackSending);
     try {
-      const issue = await createIssue(FEEDBACK_REPO, cleanTitle, body, FEEDBACK_LABELS, token);
-      const action = await vscode.window.showInformationMessage(
-        `${text.feedbackCreated} #${issue.number}`,
-        text.openIssue,
-      );
-      if (action === text.openIssue)
-        await vscode.env.openExternal(vscode.Uri.parse(issueUrlOf(FEEDBACK_REPO, issue.number)));
+      return await createIssue(FEEDBACK_REPO, cleanTitle, body, FEEDBACK_LABELS, token);
     } catch (error) {
       await this.output.notice(
         "error",

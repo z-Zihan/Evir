@@ -236,8 +236,13 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return this.feedback.setFeedbackToken(token);
   }
 
-  submitFeedback(title: string, feedback: string, includeDiag: boolean): Promise<void> {
-    return this.feedback.submitFeedback(title, feedback, includeDiag);
+  submitFeedback(
+    title: string,
+    feedback: string,
+    includeDiag: boolean,
+    requestId?: string,
+  ): Promise<void> {
+    return this.feedback.submitFeedback(title, feedback, includeDiag, requestId);
   }
 
   newConversation(): Promise<void> {
@@ -344,7 +349,12 @@ export class EvirViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case "update-setting":
         return updateSetting(message, this.output);
       case "feedback":
-        return this.submitFeedback(message.title, message.body, message.includeDiagnostics);
+        return this.submitFeedback(
+          message.title,
+          message.body,
+          message.includeDiagnostics,
+          message.requestId,
+        );
       case "feedback-token":
         return this.setFeedbackToken(message.token);
       case "skill-toggle":

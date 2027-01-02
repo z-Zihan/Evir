@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { Strings } from "../../localization";
+import type { HostMessage } from "../../types";
 import { post } from "../host";
 import { Button, Checkbox, Input, Textarea } from "./primitives";
 
@@ -8,18 +9,29 @@ export function useFeedback() {
   const [fbTitle, setFbTitle] = useState("");
   const [fbBody, setFbBody] = useState("");
   const [fbDiag, setFbDiag] = useState(true);
-  const [fbBusy, setFbBusy] = useState(false);
+  const [pendingId, setPendingId] = useState<string>();
   const [fbToken, setFbToken] = useState("");
   const [hasToken, setHasToken] = useState(false);
 
   useEffect(() => {
     const onHost = (event: Event) => {
-      const message = (event as CustomEvent<{ type: string; hasToken?: boolean }>).detail;
+      const message = (event as CustomEvent<HostMessage>).detail;
       if (message?.type === "feedback-token") setHasToken(Boolean(message.hasToken));
+      // The sidebar and editor panel receive the same host messages.
+      if (message?.type === "feedback-done") {
+        setPendingId((id) => (id === message.requestId ? undefined : id));
+      }
     };
     window.addEventListener("evir-host", onHost);
     return () => window.removeEventListener("evir-host", onHost);
   }, []);
+
+  useEffect(() => {
+    if (!pendingId) return;
+    // Preserve the previous upper bound if the host reply never arrives.
+    const timer = window.setTimeout(() => setPendingId(undefined), 8000);
+    return () => window.clearTimeout(timer);
+  }, [pendingId]);
 
   const submit = () => {
     const title = fbTitle.trim();
@@ -27,9 +39,9 @@ export function useFeedback() {
       document.getElementById("fb-title")?.focus();
       return;
     }
-    setFbBusy(true);
-    post({ type: "feedback", title, body: fbBody, includeDiagnostics: fbDiag });
-    setTimeout(() => setFbBusy(false), 8000);
+    const requestId = crypto.randomUUID();
+    setPendingId(requestId);
+    post({ type: "feedback", requestId, title, body: fbBody, includeDiagnostics: fbDiag });
   };
 
   return {
@@ -39,7 +51,7 @@ export function useFeedback() {
     setFbBody,
     fbDiag,
     setFbDiag,
-    fbBusy,
+    fbBusy: Boolean(pendingId),
     fbToken,
     setFbToken,
     hasToken,
@@ -64,6 +76,7 @@ export function FeedbackSettings({ labels, feedback }: FeedbackProps) {
       />
       <Textarea
         id="fb-body"
+        maxLength={10_000}
         rows={4}
         placeholder={labels.feedbackBodyPlaceholder}
         value={fbBody}
