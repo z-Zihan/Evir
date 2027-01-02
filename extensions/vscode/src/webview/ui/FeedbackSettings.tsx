@@ -130,7 +130,10 @@ function FeedbackTokenFields({ labels, feedback }: FeedbackProps) {
         variant="ghost"
         size="sm"
         className="text-muted"
-        onClick={() => post({ type: "feedback-token", token: "" })}
+        onClick={() => {
+          setFbToken("");
+          post({ type: "feedback-token", token: "" });
+        }}
       >
         {labels.clear}
       </Button>
