@@ -49,7 +49,9 @@ export function Composer(props: ComposerProps) {
         labels={labels}
         actions={actions}
         agentBlocked={agentBlocked}
-        canSend={Boolean(draft.trim()) && !state.running}
+        canSend={
+          !state.running && Boolean(draft.trim() || attachments.some((item) => item.text.trim()))
+        }
         onSend={submit}
       />
     </div>
